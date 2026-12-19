@@ -219,11 +219,13 @@ function eventTable(rows, withKey) {
     { title: "End user", cell: (e) => e.end_user || h("span", { class: "muted" }, "–") },
     { title: "Model", cls: "nowrap", cell: (e) => e.model || h("span", { class: "muted" }, "–") },
     { title: "Status", cls: "num", cell: (e) => e.status || "" },
-    { title: "Tokens in / out", cls: "num", cell: (e) => (e.status ? `${compact(e.input_tokens)} / ${compact(e.output_tokens)}` : "") },
-    priced() && { title: "Est. cost", cls: "num", cell: (e) => (e.cost != null ? money(e.cost) : "") },
-    { title: "Time taken", cls: "num", cell: (e) => (e.duration_ms != null ? `${full.format(e.duration_ms)} ms` : "") },
-    { title: "Client", cls: "nowrap", cell: (e) => e.client_ip || "" },
+    // Cost shares the tokens column: a column of its own pushes Detail off the screen.
+    { title: priced() ? "Tokens in / out · est. cost" : "Tokens in / out", cls: "num nowrap", cell: (e) => (e.status
+      ? `${compact(e.input_tokens)} / ${compact(e.output_tokens)}${e.cost != null ? ` · ${money(e.cost)}` : ""}` : "") },
+    // Detail comes before the two least-used columns, which are the ones a narrow window scrolls away.
     { title: "Detail", cls: "detail", cell: eventDetail },
+    { title: "Time taken", cls: "num nowrap", cell: (e) => (e.duration_ms != null ? `${full.format(e.duration_ms)} ms` : "") },
+    { title: "Client", cls: "nowrap", cell: (e) => e.client_ip || "" },
   ].filter(Boolean), rows, "No matching events.");
 }
 
@@ -330,6 +332,7 @@ async function route() {
   const [path, query] = (location.hash.slice(1) || "/overview").split("?");
   const parts = path.split("/").filter(Boolean);
   const section = parts[0] || "overview";
+  view.classList.toggle("wide", section === "activity"); // its table has the most columns
   for (const link of document.querySelectorAll("#nav a")) {
     if (link.getAttribute("href") === `#/${section}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");

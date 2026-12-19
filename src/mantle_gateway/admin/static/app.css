@@ -57,6 +57,7 @@ nav a[aria-current="page"] { color: var(--text-primary); background: var(--wash)
 .banner { padding: 8px 24px; background: var(--wash); border-bottom: 1px solid var(--border); }
 main { max-width: 1240px; margin: 0 auto; padding: 24px; }
 main.notice { max-width: 520px; margin-top: 80px; }
+main.wide { max-width: 1640px; }
 .head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
 .head h1 { flex: 1; }
 .head h1 .pill { font-size: 14px; font-weight: 400; vertical-align: middle; margin-left: 8px; }
