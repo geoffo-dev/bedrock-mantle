@@ -127,6 +127,15 @@ class IdentityStore:
         """The policy a key starts from: its tier over the defaults, or just the defaults."""
         return inherit(self.tiers[tier], self._defaults) if tier is not None else self._defaults
 
+    def entry(self, key_id: str) -> KeyEntry | None:
+        return self.file_entries.get(key_id) or self.managed_entries.get(key_id)
+
+    def principal_of(self, entry: KeyEntry) -> Principal:
+        """The principal a key resolves to, or would if its tier still existed."""
+        return self._principal(
+            entry if entry.tier in (None, *self.tiers) else entry.model_copy(update={"tier": None})
+        )
+
     def _principal(self, entry: KeyEntry) -> Principal:
         policy = _policy(entry, self.base_policy(entry.tier))
         return Principal(entry.id, policy, user_bucket(entry.user) if entry.user else "")

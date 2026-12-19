@@ -28,6 +28,7 @@ class Limits(_Strict):
     tokens_per_minute: int | None = None
     tokens_per_day: int | None = None
     concurrent: int | None = None
+    budget_per_month: float | None = Field(default=None, ge=0)  # estimated spend per UTC calendar month
 
     def merged(self, base: Limits) -> Limits:
         own = self.model_dump(exclude_none=True)

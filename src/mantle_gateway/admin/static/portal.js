@@ -31,6 +31,7 @@ function requestTable(rows) {
     { title: "Model", cls: "nowrap", cell: (e) => e.model || h("span", { class: "muted" }, "–") },
     { title: "Status", cls: "num", cell: (e) => e.status || "" },
     { title: "Tokens in / out", cls: "num", cell: (e) => `${compact(e.input_tokens)} / ${compact(e.output_tokens)}` },
+    priced() ? { title: "Est. cost", cls: "num", cell: (e) => (e.cost != null ? money(e.cost) : "") } : null,
     { title: "Time taken", cls: "num", cell: (e) => (e.duration_ms != null ? `${full.format(e.duration_ms)} ms` : "") },
     { title: "Detail", cls: "detail", cell: detail },
     { title: "Request ID", cls: "nowrap", cell: (e) => h("span", { class: "mono muted", title: e.request_id }, (e.request_id || "").slice(0, 8)) },
@@ -87,6 +88,7 @@ function newKey() {
 
 function allowance(me) {
   const items = LIMITS.filter(([key]) => me.limits[key] != null).map(([key, label]) => [label, full.format(me.limits[key])]);
+  if (me.budget) items.push([`Budget per month (${me.currency})`, budgetText(me.budget)]);
   if (me.max_tokens != null) items.push(["Max output tokens per request", full.format(me.max_tokens)]);
   if (me.models) items.push(["Models", me.models.join(", ")]);
   return h("section", { class: "card" },
@@ -115,6 +117,7 @@ async function route() {
       { title: "Last used", cls: "nowrap", cell: (k) => ago(k.last_used) },
       { title: "Requests", cls: "num", cell: (k) => full.format((used[k.id] || {}).requests || 0) },
       { title: "Tokens", cls: "num", cell: (k) => compact(((used[k.id] || {}).input_tokens || 0) + ((used[k.id] || {}).output_tokens || 0)) },
+      priced() ? { title: "Est. spend", cls: "num", cell: (k) => spend(used[k.id]) } : null,
       { title: "", cell: (k) => h("div", { class: "actions" },
         h("button", { class: "small", type: "button", title: "Issue a new secret; the current one stops working",
           onclick: () => confirm(`Rotate "${k.id}"? The current secret stops working and a new one is issued.`) && issue(`/keys/${encodeURIComponent(k.id)}/rotate`, k.id) }, "Rotate"),
@@ -137,7 +140,7 @@ async function route() {
       h("div", { class: "head" }, h("h2", null, "Your usage"), rangeControl(route)),
       h("div", { class: "tiles" },
         tile("Requests", usage.totals.requests), tile("Input tokens", usage.totals.input_tokens),
-        tile("Output tokens", usage.totals.output_tokens), tile("Rate limited", usage.totals.rate_limited),
+        tile("Output tokens", usage.totals.output_tokens), spendTile(usage.totals), tile("Rate limited", usage.totals.rate_limited),
         tile("Blocked or denied", usage.totals.inspection_blocked + usage.totals.policy_denied),
         tile("Errors", usage.totals.errors, "other 4xx / 5xx")),
       h("div", { class: "grid" }, usageCharts(usage)),

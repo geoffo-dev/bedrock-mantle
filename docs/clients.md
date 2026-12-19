@@ -267,6 +267,7 @@ CORS_ALLOW_ORIGINS=https://chat.example.com,https://tools.example.com
 | `401` | Key missing, wrong, expired, disabled or blocked | Check the key; renew or recreate it in the portal; ask an admin if blocked |
 | `403` | The key may not use that model or endpoint | Use a model from `/v1/models`, or ask for the key's policy to be changed |
 | `429` | A rate limit or quota was reached | Wait for the `retry-after` seconds; your allowance is shown in the portal |
+| `429` "Monthly budget reached" | Your estimated spend for the month has reached your budget | It frees up at the start of the next month (UTC); ask an admin if you need more before then |
 | `400` with "blocked by content policy" | The prompt matched a content rule, such as a pasted credential | Remove the flagged content |
 | `413` | Request body too large | Send smaller attachments |
 

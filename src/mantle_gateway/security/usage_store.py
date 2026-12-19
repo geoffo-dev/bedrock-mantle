@@ -22,7 +22,8 @@ SECURITY_EVENTS = (
     "inspection_blocked",
     "inspection_flagged",
 )
-METRICS = ("requests", "input_tokens", "output_tokens", "errors", *SECURITY_EVENTS)
+METRICS = ("requests", "input_tokens", "output_tokens", "cost_micros", "errors", *SECURITY_EVENTS)
+_PER_USER = ("requests", "input_tokens", "output_tokens", "cost_micros")
 _HOUR_FMT = "%Y%m%d%H"
 _PENDING_EVENTS_MAX = 5000
 
@@ -58,6 +59,7 @@ def _increments(event: dict, known_model: bool = True) -> tuple[dict[str, int], 
         "requests": 1,
         "input_tokens": int(event.get("input_tokens") or 0),
         "output_tokens": int(event.get("output_tokens") or 0),
+        "cost_micros": round(float(event.get("cost") or 0) * 1_000_000),
     }
     if name in SECURITY_EVENTS:
         values[name] = 1
@@ -67,11 +69,7 @@ def _increments(event: dict, known_model: bool = True) -> tuple[dict[str, int], 
     by_user: dict[str, int] = {}
     if event.get("end_user"):
         user = _label(event["end_user"])
-        by_user = {
-            SEP.join((principal, user, m)): v
-            for m, v in values.items()
-            if v and m in ("requests", "input_tokens", "output_tokens")
-        }
+        by_user = {SEP.join((principal, user, m)): v for m, v in values.items() if v and m in _PER_USER}
     return by_model, by_user
 
 

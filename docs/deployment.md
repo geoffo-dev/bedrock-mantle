@@ -91,6 +91,8 @@ AUDIT_USER_HEADER=x-openwebui-user-email    # record the end user a chat UI forw
 
 In Compose, mount the file next to `models.yaml`. In Kubernetes, add `security.yaml` to the `mantle-gateway-models` ConfigMap in `kustomization.yaml` and uncomment the matching lines there.
 
+**Optional: cost estimates and budgets.** Give the models a `price` in `models.yaml` (per million tokens, from the Bedrock pricing page for your region) and the audit log, metrics and UIs show estimated spend. Add `budget_per_month` to a key's `limits`, or to `defaults`, to refuse requests with `429` once that much has been spent in a calendar month. See [Cost and budgets](../README.md#cost-and-budgets).
+
 **3. Collect the output.** Ship the container's stdout to your log system; audit events are the lines with an `event` field. To try Prometheus and Grafana locally:
 
 ```bash

@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from ..config import Settings
 from ..security.config import KeyEntry
 from ..security.core import Security
-from ..security.identity import hash_key
+from ..security.identity import hash_key, user_bucket
 from .site import Site, body_of, who
 from .site import json_response as json
 from .usage import blank, summarize
@@ -81,12 +81,22 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
                 "retention_days": settings.usage_retention_days,
                 "end_users": bool(settings.audit_user_header),
                 "self_service": settings.self_service_enabled,
+                "currency": security.currency,
+                "priced": security.priced,
             }
         )
 
     @router.get("/api/overview")
     async def overview(range: str = "24h", principal: str | None = None, _: dict = Depends(admin)):  # noqa: A002
-        return json(await summarize(security, range, principal))
+        data = await summarize(security, range, principal)
+        entry = security.identity.entry(principal) if principal else None
+        if entry is not None:
+            who_pays = security.identity.principal_of(entry)
+            budget = who_pays.policy.limits.budget_per_month
+            if budget is not None:
+                spent = await security.limiter.spent(who_pays.limit_key)
+                data["budget"] = {"limit": budget, "spent": spent / 1_000_000, "shared": bool(entry.user)}
+        return json(data)
 
     @router.get("/api/events")
     async def events(
@@ -246,6 +256,10 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
             for metric, value in usage.get(entry.id, {}).items():
                 if metric in person and isinstance(value, int) and metric != "user":
                     person[metric] += value
+            limits = identity.principal_of(entry).policy.limits
+            if limits.budget_per_month is not None and "budget" not in person:
+                spent = await security.limiter.spent(user_bucket(entry.user))
+                person["budget"] = {"limit": limits.budget_per_month, "spent": spent / 1_000_000}
             person["last_used"] = max(filter(None, (person["last_used"], last.get(entry.id))), default=None)
         for user, info in identity.blocked_users.items():
             people.setdefault(

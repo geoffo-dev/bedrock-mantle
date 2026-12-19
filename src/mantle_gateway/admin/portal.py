@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from ..config import Settings
 from ..security.config import KeyEntry
 from ..security.core import Security
-from ..security.identity import _policy, hash_key
+from ..security.identity import _policy, hash_key, user_bucket
 from .api import new_secret, public
 from .site import Site, body_of, who
 from .site import json_response as json
@@ -33,6 +33,7 @@ _EVENT_FIELDS = (
     "duration_ms",
     "input_tokens",
     "output_tokens",
+    "cost",
     "detail",
     "findings",
 )
@@ -87,6 +88,10 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
     async def me(session: dict = Depends(signed_in)):
         tier = tier_of(session)
         policy = _policy(KeyEntry(id="x", key_sha256="0" * 64), identity.base_policy(tier))
+        budget = None
+        if policy.limits.budget_per_month is not None:
+            spent = await security.limiter.spent(user_bucket(session["sub"]))
+            budget = {"limit": policy.limits.budget_per_month, "spent": spent / 1_000_000}
         return json(
             {
                 "name": session["name"],
@@ -100,6 +105,9 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
                 "key_days": settings.self_service_key_days,
                 "available": security.keys is not None,
                 "blocked": session["sub"] in identity.blocked_users,
+                "budget": budget,
+                "currency": security.currency,
+                "priced": security.priced,
             }
         )
 

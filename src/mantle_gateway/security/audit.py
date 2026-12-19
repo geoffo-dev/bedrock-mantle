@@ -86,6 +86,8 @@ def build_event(ctx: RequestContext, duration: float, include_content: bool) -> 
         "input_tokens": ctx.input_tokens,
         "output_tokens": ctx.output_tokens,
     }
+    if ctx.cost_micros is not None:
+        event["cost"] = ctx.cost_micros / 1_000_000
     if ctx.end_user:
         event["end_user"] = ctx.end_user
     if ctx.detail:

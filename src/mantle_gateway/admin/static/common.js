@@ -116,8 +116,32 @@ function tile(label, value, note) {
     h("div", { class: "value", title: full.format(value) }, compact(value)), note ? h("div", { class: "note" }, note) : null);
 }
 
+// Spend is an estimate from the prices in models.yaml, held in millionths of the configured currency.
+const priced = () => !!(state.me && state.me.priced);
+function money(amount) {
+  amount = Number(amount) || 0;
+  const digits = amount !== 0 && Math.abs(amount) < 0.01 ? 4 : 2; // show something for a single small request
+  const currency = (state.me && state.me.currency) || "USD";
+  try {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: digits }).format(amount);
+  } catch (err) { // not an ISO currency code: show it as a plain label
+    return `${amount.toFixed(digits)} ${currency}`;
+  }
+}
+const spend = (row) => money(((row && row.cost_micros) || 0) / 1e6);
+const spendColumn = () => (priced() ? { title: "Est. spend", cls: "num", cell: spend } : null);
+const budgetText = (b) => `${money(b.spent)} of ${money(b.limit)} used this month`;
+const budgetCell = (b) => h("span", { title: budgetText(b) }, `${money(b.spent)} / ${money(b.limit)}`);
+
+function spendTile(totals) {
+  if (!priced()) return null;
+  return h("div", { class: "tile" }, h("div", { class: "label" }, "Estimated spend"),
+    h("div", { class: "value" }, spend(totals)), h("div", { class: "note" }, "from the prices in models.yaml"));
+}
+
 function table(columns, rows, emptyText) {
   if (!rows.length) return h("div", { class: "empty" }, emptyText || "Nothing to show yet.");
+  columns = columns.filter(Boolean);
   return h("div", { class: "scroll" }, h("table", null,
     h("thead", null, h("tr", null, columns.map((c) => h("th", { class: c.cls || "" }, c.title)))),
     h("tbody", null, rows.map((row) => h("tr", null, columns.map((c) => h("td", { class: c.cls || "" }, c.cell(row))))))));
@@ -232,9 +256,9 @@ function barList(rows, emptyText) {
 
 const usageTip = (row) => [
   ["Requests", full.format(row.requests)], ["Input tokens", full.format(row.input_tokens)],
-  ["Output tokens", full.format(row.output_tokens)], ["Errors", full.format(row.errors)],
-  ["Security events", full.format(securityTotal(row))],
-];
+  ["Output tokens", full.format(row.output_tokens)], priced() ? ["Est. spend", spend(row)] : null,
+  ["Errors", full.format(row.errors)], ["Security events", full.format(securityTotal(row))],
+].filter(Boolean);
 
 function usageCharts(data) {
   const points = data.series.map((p) => p.t);
@@ -243,6 +267,7 @@ function usageCharts(data) {
     { title: "Requests", cls: "num", cell: (p) => full.format(p.requests) },
     { title: "Input tokens", cls: "num", cell: (p) => full.format(p.input_tokens) },
     { title: "Output tokens", cls: "num", cell: (p) => full.format(p.output_tokens) },
+    spendColumn(),
     { title: "Errors", cls: "num", cell: (p) => full.format(p.errors) },
     { title: "Security events", cls: "num", cell: (p) => full.format(securityTotal(p)) },
   ], data.series.slice().reverse());
@@ -262,6 +287,7 @@ function tiles(totals) {
     tile("Requests", totals.requests),
     tile("Input tokens", totals.input_tokens),
     tile("Output tokens", totals.output_tokens),
+    spendTile(totals),
     tile("Refused by a control", blocked, "blocked, denied or failed auth"),
     tile("Rate limited", totals.rate_limited),
     tile("Errors", totals.errors, "other 4xx / 5xx"));
@@ -270,6 +296,7 @@ function tiles(totals) {
 function limitsText(limits) {
   const parts = LIMITS.filter(([key]) => limits && limits[key] != null)
     .map(([key, label]) => `${compact(limits[key])} ${label.toLowerCase()}`);
+  if (limits && limits.budget_per_month != null) parts.push(`${money(limits.budget_per_month)} / month`);
   return parts.length ? parts.join(", ") : "Defaults";
 }
 

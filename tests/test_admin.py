@@ -218,6 +218,7 @@ def test_usage_overview_and_events(gateway, mock):
         "requests": 6,
         "input_tokens": 36,
         "output_tokens": 21,
+        "cost_micros": 0,
         "errors": 0,
         "auth_failure": 1,
         "policy_denied": 1,
@@ -244,6 +245,7 @@ def test_usage_overview_and_events(gateway, mock):
         }
         | dict.fromkeys(
             (
+                "cost_micros",
                 "errors",
                 "auth_failure",
                 "policy_denied",
@@ -351,6 +353,7 @@ def test_key_lifecycle(gateway, mock, server):
             "tokens_per_minute": None,
             "tokens_per_day": None,
             "concurrent": None,
+            "budget_per_month": None,
         },
         "inspect": None,
         "source": "managed",

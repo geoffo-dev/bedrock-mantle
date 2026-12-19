@@ -35,7 +35,9 @@ keys:
 #     groups: [mantle-power]   # roles / groups from the identity provider; first matching tier wins
 #     limits: {requests_per_minute: 300, tokens_per_day: 20000000}
 #   - name: standard           # no groups = everyone else
-#     limits: {requests_per_minute: 60, tokens_per_day: 2000000}
+#     limits: {requests_per_minute: 60, tokens_per_day: 2000000, budget_per_month: 50}
+#       budget_per_month: estimated spend per UTC calendar month, per person for self-service keys.
+#       It needs model prices in models.yaml (README "Cost and budgets").
 
 dlp:                           # used when DLP_ENABLED=true
   detectors:                   # block | redact | log | off   (defaults shown)

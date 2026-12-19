@@ -50,6 +50,7 @@ function keyUsageTable(rows) {
     { title: "Requests", cls: "num", cell: (r) => full.format(r.requests) },
     { title: "Input tokens", cls: "num", cell: (r) => full.format(r.input_tokens) },
     { title: "Output tokens", cls: "num", cell: (r) => full.format(r.output_tokens) },
+    spendColumn(),
     { title: "Errors", cls: "num", cell: (r) => full.format(r.errors) },
     { title: "Security events", cls: "num", cell: (r) => full.format(securityTotal(r)) },
   ], rows);
@@ -61,6 +62,7 @@ function modelTable(rows) {
     { title: "Requests", cls: "num", cell: (r) => full.format(r.requests) },
     { title: "Input tokens", cls: "num", cell: (r) => full.format(r.input_tokens) },
     { title: "Output tokens", cls: "num", cell: (r) => full.format(r.output_tokens) },
+    spendColumn(),
     { title: "Errors", cls: "num", cell: (r) => full.format(r.errors) },
     { title: "Security events", cls: "num", cell: (r) => full.format(securityTotal(r)) },
   ], rows, "No requests in this period.");
@@ -79,6 +81,7 @@ async function keys() {
     { title: "Last used", cls: "nowrap", cell: (k) => ago(k.last_used) },
     { title: "Requests", cls: "num", cell: (k) => full.format((used[k.id] || {}).requests || 0) },
     { title: "Tokens", cls: "num", cell: (k) => compact(((used[k.id] || {}).input_tokens || 0) + ((used[k.id] || {}).output_tokens || 0)) },
+    priced() ? { title: "Est. spend", cls: "num", cell: (k) => spend(used[k.id]) } : null,
     { title: "", cell: (k) => (k.source !== "managed"
       ? h("span", { class: "tag", title: "Defined in the gateway's configuration; change it there." }, k.source === "env" ? "API_KEY" : "security.yaml")
       : h("div", { class: "actions" },
@@ -133,6 +136,10 @@ function keyForm(key) {
   const limits = Object.fromEntries(LIMITS.map(([name]) => [name, h("input", {
     type: "number", min: 1, placeholder: "Default", value: key && key.limits && key.limits[name] != null ? key.limits[name] : "",
   })]));
+  const budget = h("input", {
+    name: "budget_per_month", type: "number", min: 0, step: "any", placeholder: "Default",
+    value: key && key.limits && key.limits.budget_per_month != null ? key.limits.budget_per_month : "",
+  });
   const tier = h("select", { name: "tier" }, h("option", { value: "" }, "None"),
     (state.tiers || []).map((t) => h("option", { value: t.name, selected: !!key && key.tier === t.name }, t.name)));
   const number = (input) => (input.value === "" ? null : Number(input.value));
@@ -149,7 +156,7 @@ function keyForm(key) {
       expires_at: expires.value ? `${expires.value}T23:59:59Z` : null,
       inspect: inspect.checked,
       tier: tier.value || null,
-      limits: Object.fromEntries(LIMITS.map(([name]) => [name, number(limits[name])])),
+      limits: { ...Object.fromEntries(LIMITS.map(([name]) => [name, number(limits[name])])), budget_per_month: number(budget) },
     };
     try {
       if (key) {
@@ -179,6 +186,9 @@ function keyForm(key) {
       h("div", { class: "checks" }, endpoints.map((c) => h("label", null, c, c.value)))),
     (state.tiers || []).length ? field("Tier", tier, "Limits and policy come from the tier; anything set below overrides it for this key.") : null,
     h("div", { class: "cols" }, LIMITS.map(([name, label]) => field(label, limits[name]))),
+    field(`Budget / month (${state.me.currency})`, budget, state.me.priced
+      ? "Estimated spend allowed per calendar month (UTC). Requests are refused with 429 once it is reached."
+      : "Has no effect until models.yaml gives the models a price."),
     h("div", { class: "cols" },
       field("Max output tokens per request", maxTokens),
       field("Expires", expires, "End of this day, UTC. Empty means never.")),
@@ -210,6 +220,7 @@ function eventTable(rows, withKey) {
     { title: "Model", cls: "nowrap", cell: (e) => e.model || h("span", { class: "muted" }, "–") },
     { title: "Status", cls: "num", cell: (e) => e.status || "" },
     { title: "Tokens in / out", cls: "num", cell: (e) => (e.status ? `${compact(e.input_tokens)} / ${compact(e.output_tokens)}` : "") },
+    priced() && { title: "Est. cost", cls: "num", cell: (e) => (e.cost != null ? money(e.cost) : "") },
     { title: "Time taken", cls: "num", cell: (e) => (e.duration_ms != null ? `${full.format(e.duration_ms)} ms` : "") },
     { title: "Client", cls: "nowrap", cell: (e) => e.client_ip || "" },
     { title: "Detail", cls: "detail", cell: eventDetail },
@@ -228,6 +239,7 @@ async function keyDetail(id) {
     key.endpoints ? `Endpoints: ${key.endpoints.join(", ")}` : null,
     key.user ? "Self-service key" : null, key.tier ? `Tier: ${key.tier}` : null,
     key.source !== "env" ? `Limits: ${limitsText(key.limits)}` : null,
+    data.budget ? `Budget: ${budgetText(data.budget)}${data.budget.shared ? " (across all of this person's keys)" : ""}` : null,
     key.expires_at ? `Expires ${when(key.expires_at)}` : null, `Last used: ${ago(key.last_used).toLowerCase()}`,
   ].filter(Boolean).join(" · ") : "This key no longer exists; its history is kept until it ages out.";
   return [
@@ -247,6 +259,7 @@ async function keyDetail(id) {
           { title: "Requests", cls: "num", cell: (u) => full.format(u.requests) },
           { title: "Input tokens", cls: "num", cell: (u) => full.format(u.input_tokens) },
           { title: "Output tokens", cls: "num", cell: (u) => full.format(u.output_tokens) },
+          spendColumn(),
         ], data.users, "No end users recorded for this key."))),
     h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", null, "Recent activity"),
       h("a", { class: "hint", href: `#/activity?principal=${encodeURIComponent(id)}` }, "See all")), eventTable(recent.events, false)),
@@ -297,6 +310,8 @@ async function people() {
     { title: "Last used", cls: "nowrap", cell: (p) => ago(p.last_used) },
     { title: "Requests", cls: "num", cell: (p) => full.format(p.requests) },
     { title: "Tokens", cls: "num", cell: (p) => compact(p.input_tokens + p.output_tokens) },
+    spendColumn(),
+    priced() ? { title: "Budget this month", cls: "nowrap", cell: (p) => (p.budget ? budgetCell(p.budget) : h("span", { class: "muted" }, "None")) } : null,
     { title: "Rate limited", cls: "num", cell: (p) => full.format(p.rate_limited) },
     { title: "", cell: (p) => (data.manageable
       ? h("button", { class: "small", type: "button", onclick: () => block(p, !p.blocked) }, p.blocked ? "Unblock" : "Block") : null) },

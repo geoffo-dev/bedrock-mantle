@@ -86,6 +86,8 @@ def create_app(
         limiter,
         redis,
     )
+    security.currency = models_file.currency
+    security.priced = any(m.price is not None for m in models_file.models)
     if settings.web_ui:
         check_settings(settings)
 

@@ -29,6 +29,12 @@ class Metrics:
         self.tokens = Counter(
             f"{ns}_tokens", "Tokens metered", ["principal", "model", "direction"], registry=reg
         )
+        self.cost = Counter(
+            f"{ns}_estimated_cost",
+            "Estimated cost of metered tokens, from the prices in models.yaml (in its currency)",
+            ["principal", "model"],
+            registry=reg,
+        )
         self.in_flight = Gauge(f"{ns}_in_flight_requests", "Requests in progress", registry=reg)
         self.security_events = Counter(
             f"{ns}_security_events",
@@ -72,6 +78,8 @@ class Metrics:
         if ctx.principal and (ctx.input_tokens or ctx.output_tokens):
             self.tokens.labels(ctx.principal.id, model, "input").inc(ctx.input_tokens)
             self.tokens.labels(ctx.principal.id, model, "output").inc(ctx.output_tokens)
+        if ctx.principal and ctx.cost_micros:
+            self.cost.labels(ctx.principal.id, model).inc(ctx.cost_micros / 1_000_000)
 
     def render(self) -> bytes:
         return generate_latest(self.registry)

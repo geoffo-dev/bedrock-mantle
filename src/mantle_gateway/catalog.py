@@ -9,7 +9,7 @@ import re
 import time
 from dataclasses import dataclass
 
-from .config import ApiKind, BaseKind, ModelEntry, ModelsFile, Settings, ThinkingMode
+from .config import ApiKind, BaseKind, ModelEntry, ModelsFile, Price, Settings, ThinkingMode
 from .upstream import Upstream, UpstreamError
 
 log = logging.getLogger(__name__)
@@ -108,6 +108,7 @@ class ResolvedModel:
     input_type: str | None = None
     owned_by: str | None = None
     configured: bool = False
+    price: Price | None = None
 
 
 def resolve_entry(model_id: str, entry: ModelEntry | None) -> ResolvedModel:
@@ -138,6 +139,7 @@ def resolve_entry(model_id: str, entry: ModelEntry | None) -> ResolvedModel:
         input_type=entry.input_type if entry else None,
         owned_by=(entry.owned_by if entry else None) or owner_of(upstream),
         configured=entry is not None,
+        price=entry.price if entry else None,
     )
 
 

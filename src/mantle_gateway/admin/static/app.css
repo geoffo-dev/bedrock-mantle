@@ -83,7 +83,7 @@ input, select, textarea {
 .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
 .filters input[type="search"] { flex: 1; min-width: 200px; }
 
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
 .tile { padding: 14px 16px; }
 .tile .label { color: var(--text-secondary); font-size: 13px; }

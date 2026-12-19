@@ -77,4 +77,7 @@ async def summarize(
         "models": ranked(models, lambda m: {"model": m}),
         "users": ranked(users, lambda ku: {"principal": ku[0], "end_user": ku[1]})[:200],
         "security_events": list(SECURITY_EVENTS),
+        # Spend is an estimate from the prices in models.yaml; `priced` says whether any are set.
+        "currency": security.currency,
+        "priced": security.priced,
     }

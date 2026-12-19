@@ -57,6 +57,7 @@ def authorize_model(request: Request, name: object) -> ResolvedModel:
         raise HTTPException(status_code=404, detail=f"Model {name!r} is not enabled on this gateway")
     model = catalog.resolve(name)
     ctx.model, ctx.upstream_model, ctx.model_known = model.public_id, model.upstream_id, model.configured
+    ctx.price = model.price
     security.check_model(ctx, name, model.public_id, model.upstream_id)
     return model
 

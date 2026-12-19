@@ -94,6 +94,7 @@ models:
     alias: claude-opus-5-5          # ID clients use / see
     name: Claude Opus 5.5           # display name in Open WebUI
     default_effort: high
+    price: {input: 5, output: 25}   # optional, per million tokens: see "Cost and budgets"
   - id: amazon.titan-embed-text-v2:0
     alias: titan-embed-v2
     type: embedding                 # hidden from /v1/models, used by /v1/embeddings
@@ -145,6 +146,30 @@ Counters live in memory, so by default each replica enforces the limit separatel
 
 `AUTH_FAIL_LIMIT=n` locks a client address out for the rest of the minute after `n` failed keys. Client addresses come from `X-Forwarded-For`, so set `FORWARDED_ALLOW_IPS` to your ingress or load balancer range (the image default `*` trusts any sender).
 
+### Cost and budgets
+
+The gateway can estimate what each request costs and stop a key, or a person, at a monthly amount. It ships no prices: give each model its `price` in `models.yaml`, taken from the Bedrock pricing page for your region.
+
+```yaml
+currency: USD                       # a label only; nothing is converted
+models:
+  - id: anthropic.claude-opus-5-5
+    price: {input: 5, output: 25, cache_read: 0.5, cache_write: 6.25}   # per million tokens (example figures)
+```
+
+`cache_read` and `cache_write` default to the input price. With a price set, every audit event carries `cost`, `/metrics` exports `mantle_gateway_estimated_cost_total{principal,model}`, and the admin UI and key portal show estimated spend per key, person, model and request. A model without a price shows no cost and does not count toward a budget.
+
+`budget_per_month` sits with the other limits, in `defaults`, a tier or a key:
+
+```yaml
+defaults:
+  limits: {budget_per_month: 50}    # in `currency`, per UTC calendar month
+```
+
+Once the month's estimated spend reaches the budget, requests are refused with `429` (`Monthly budget reached`) until the next month or until the budget is raised. For self-service keys the budget is one amount per person across all their keys. Like token limits, it is charged when a request's usage is known, so requests in flight can take a key slightly over, and it is shared across replicas only with `REDIS_URL`; in-memory counters start again when a replica restarts.
+
+These figures are estimates. They cover tokens only (not Guardrails, provisioned throughput or your infrastructure), they are only as right as the prices you enter, and a cache write made through `/v1/chat/completions` is priced as ordinary input. The AWS bill is the authority.
+
 ### Content inspection
 
 - **DLP** (`DLP_ENABLED=true`) runs locally, with no network call. Each detector's action is `block` (the request is refused with `400`), `redact` (the match is replaced before the model sees it), `log` or `off`. Add your own patterns under `dlp.custom`.
@@ -172,7 +197,7 @@ Counters live in memory, so by default each replica enforces the limit separatel
 
 ### Metrics
 
-`METRICS_ENABLED=true` serves `/metrics` (set `METRICS_TOKEN` to require `Authorization: Bearer`). Series: `mantle_gateway_requests_total{endpoint,model,status,outcome}`, `…_principal_requests_total{principal,outcome}`, `…_request_duration_seconds{endpoint,stream}`, `…_tokens_total{principal,model,direction}`, `…_in_flight_requests`, `…_security_events_total{event}`, `…_inspection_findings_total`, `…_limiter_errors_total`, `…_audit_events_dropped_total`. Each replica reports its own counts; Prometheus adds them up.
+`METRICS_ENABLED=true` serves `/metrics` (set `METRICS_TOKEN` to require `Authorization: Bearer`). Series: `mantle_gateway_requests_total{endpoint,model,status,outcome}`, `…_principal_requests_total{principal,outcome}`, `…_request_duration_seconds{endpoint,stream}`, `…_tokens_total{principal,model,direction}`, `…_estimated_cost_total{principal,model}` (when models have a [price](#cost-and-budgets)), `…_in_flight_requests`, `…_security_events_total{event}`, `…_inspection_findings_total`, `…_limiter_errors_total`, `…_audit_events_dropped_total`. Each replica reports its own counts; Prometheus adds them up.
 
 #### Prometheus and Grafana
 

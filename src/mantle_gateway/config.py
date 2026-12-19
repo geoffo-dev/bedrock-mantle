@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
@@ -138,12 +138,24 @@ class Settings(BaseSettings):
         ).rstrip("/")
 
 
+class Price(BaseModel):
+    """Price per million tokens, in `ModelsFile.currency`. Cache prices default to the input price."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    input: float = Field(default=0, ge=0)
+    output: float = Field(default=0, ge=0)
+    cache_read: float | None = Field(default=None, ge=0)
+    cache_write: float | None = Field(default=None, ge=0)
+
+
 class ModelEntry(BaseModel):
     """One model in models.yaml. Every field except `id` is optional."""
 
     id: str
     alias: str | None = None
     name: str | None = None
+    price: Price | None = None  # what you pay per million tokens; enables cost estimates and budgets
     type: Literal["chat", "embedding"] = "chat"
     api: ApiKind | None = None
     base: BaseKind | None = None
@@ -164,6 +176,7 @@ class ModelEntry(BaseModel):
 
 
 class ModelsFile(BaseModel):
+    currency: str = "USD"  # label for `price` values; nothing is converted
     discovery: bool = True
     allow_list: bool = False
     hide: list[str] = Field(default_factory=list)

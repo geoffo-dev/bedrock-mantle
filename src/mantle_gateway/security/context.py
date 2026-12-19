@@ -52,12 +52,18 @@ class RequestContext:
     findings: list[Finding] = field(default_factory=list)
     slot_held: bool = False
     request_text: str | None = None
+    price: Any = None  # config.Price of the resolved model, when one is configured
+    cost_micros: int | None = None  # estimated cost in millionths of the currency (None = no price)
     response_text: str | None = None
 
     def merge_usage(self, usage: Any) -> None:
         """Keep the latest non-null usage counters (streams report them incrementally)."""
         if isinstance(usage, dict):
             self.usage.update({k: v for k, v in usage.items() if isinstance(v, int | float)})
+            for name in ("prompt_tokens_details", "input_tokens_details"):  # OpenAI chat / Responses
+                details = usage.get(name)
+                if isinstance(details, dict) and isinstance(details.get("cached_tokens"), int | float):
+                    self.usage["cached_tokens"] = details["cached_tokens"]
 
     @property
     def input_tokens(self) -> int:
@@ -76,3 +82,28 @@ class RequestContext:
     @property
     def total_tokens(self) -> int:
         return self.input_tokens + self.output_tokens
+
+    def estimate_cost(self) -> int | None:
+        """Estimated cost in millionths of the currency, from the model's configured price."""
+        price = self.price
+        if price is None:
+            return None
+        u = self.usage
+        write = 0
+        if "prompt_tokens" not in u and (
+            "cache_read_input_tokens" in u or "cache_creation_input_tokens" in u
+        ):
+            # Anthropic: input_tokens excludes cache reads and writes.
+            plain = int(u.get("input_tokens", 0))
+            read = int(u.get("cache_read_input_tokens", 0))
+            write = int(u.get("cache_creation_input_tokens", 0))
+        else:  # OpenAI chat / Responses: the input count includes cached tokens
+            total = self.input_tokens
+            read = min(int(u.get("cached_tokens", 0)), total)
+            plain = total - read
+        read_price = price.input if price.cache_read is None else price.cache_read
+        write_price = price.input if price.cache_write is None else price.cache_write
+        # A price per million tokens times a token count is already in millionths.
+        return round(
+            plain * price.input + read * read_price + write * write_price + self.output_tokens * price.output
+        )

@@ -90,6 +90,7 @@ class Security:
                 else MemoryUsageStore(settings.usage_retention_days, settings.ui_events_max)
             )
         self.capture = bool(self.audit and settings.audit_log_content)
+        self.currency, self.priced = "USD", False  # set from models.yaml by the app factory
         self._tasks: set = set()
 
     def attach_upstream(self, upstream) -> None:
@@ -146,7 +147,8 @@ class Security:
         except LimiterUnavailable as exc:
             raise deny(ctx, 503, "rate_limited", "Rate limiting is temporarily unavailable", 5) from exc
         if denial:
-            raise deny(ctx, 429, "rate_limited", f"Rate limit exceeded ({denial.limit})", denial.retry_after)
+            what = "Monthly budget reached" if denial.limit == "budget_per_month" else "Rate limit exceeded"
+            raise deny(ctx, 429, "rate_limited", f"{what} ({denial.limit})", denial.retry_after)
 
     def check_model(self, ctx: RequestContext, *names: str) -> None:
         principal = ctx.principal
@@ -274,14 +276,16 @@ class Security:
     def complete(self, ctx: RequestContext) -> None:
         duration = time.monotonic() - ctx.started
         principal = ctx.principal
+        if principal and ctx.slot_held:
+            ctx.slot_held = False
+            self.gate.release(principal.limit_key)
+        ctx.cost_micros = ctx.estimate_cost() if ctx.usage else None
         if principal:
-            if ctx.slot_held:
-                ctx.slot_held = False
-                self.gate.release(principal.limit_key)
             limits = principal.policy.limits
-            tokens = ctx.total_tokens
-            if tokens and (limits.tokens_per_minute is not None or limits.tokens_per_day is not None):
-                spawn(self.limiter.debit(principal.limit_key, limits, tokens), self._tasks)
+            tokens, cost = ctx.total_tokens, ctx.cost_micros or 0
+            counted = tokens and (limits.tokens_per_minute is not None or limits.tokens_per_day is not None)
+            if counted or (cost and limits.budget_per_month is not None):
+                spawn(self.limiter.debit(principal.limit_key, limits, tokens, cost), self._tasks)
         if self.metrics:
             self.metrics.observe(ctx, duration)
         if (self.audit or self.usage) and ctx.path.startswith("/v1/"):
