@@ -202,9 +202,14 @@ class Oidc:
 
 
 def describe(claims: dict) -> dict:
-    """The few identity fields kept in the session."""
-    name = claims.get("name") or claims.get("preferred_username") or claims.get("email") or claims["sub"]
-    return {"sub": str(claims["sub"]), "name": str(name), "email": str(claims.get("email") or "")}
+    """The few identity fields kept in the session.
+
+    An address the provider marks as unverified is not used: it names keys and audit entries, and
+    some providers let people type any address into their own profile.
+    """
+    email = claims.get("email") if claims.get("email_verified") is not False else None
+    name = claims.get("name") or claims.get("preferred_username") or email or claims["sub"]
+    return {"sub": str(claims["sub"]), "name": str(name), "email": str(email or "")}
 
 
 def check_settings(settings: Settings) -> None:

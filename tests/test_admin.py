@@ -256,7 +256,8 @@ def test_usage_overview_and_events(gateway, mock):
     ]
     one = client.get("/admin/api/overview?range=30d&principal=app").json()
     assert one["bucket"] == "day" and one["totals"]["requests"] == 3
-    assert [m["model"] for m in one["models"]] == [CLAUDE, "openai.gpt-oss-120b"]
+    # The refused model is not configured here, so it is counted under "-" (see the activity view for names).
+    assert [m["model"] for m in one["models"]] == [CLAUDE, "-"]
     assert client.get("/admin/api/overview?range=1y").status_code == 400
 
     events = client.get("/admin/api/events").json()["events"]
@@ -422,3 +423,44 @@ def test_managed_keys_load_at_startup_and_survive_redis_outage(gateway, mock, se
     server.connected = False
     plain.portal.call(plain.app.state.security.keys.refresh)
     assert chat(plain, headers=bearer(secret)).status_code == 200  # last known keys stay in force
+
+
+# ------------------------------------------------------------------ hardening
+
+
+def test_client_supplied_model_names_cannot_break_or_bloat_the_dashboard(gateway, mock):
+    client = gateway(models={"models": [{"id": CLAUDE}]}, **ADMIN_SETTINGS)
+    assert chat(client).status_code == 200
+    assert chat(client, model="made\tup\x00name").status_code == 200  # the mock accepts any model
+    for i in range(5):
+        assert chat(client, model=f"missing-{i}").status_code == 404
+    admin(client, mock)
+    data = client.get("/admin/api/overview")
+    assert data.status_code == 200
+    names = {m["model"] for m in data.json()["models"]}
+    assert names == {CLAUDE, "made up name", "-"}  # refused names are counted together
+    assert data.json()["totals"]["requests"] == 7
+    # The activity view still shows what was asked for.
+    asked = {e.get("model") for e in client.get("/admin/api/events").json()["events"]}
+    assert "missing-0" in asked
+
+
+def test_a_malformed_stored_rollup_field_is_ignored(gateway, mock):
+    client = gateway(**ADMIN_SETTINGS)
+    chat(client)
+    store = client.app.state.security.usage
+    hour = next(iter(store._models))
+    store._models[hour]["a\tb\tc\trequests"] = 9
+    store._users[hour]["a\tb\tc\trequests"] = 9
+    admin(client, mock)
+    data = client.get("/admin/api/overview")
+    assert data.status_code == 200 and data.json()["totals"]["requests"] == 1
+
+
+def test_non_ascii_state_and_csrf_are_refused_not_crashed(gateway, mock):
+    client = gateway(**ADMIN_SETTINGS)
+    client.get("/admin/login", follow_redirects=False)
+    assert client.get("/admin/callback?code=x&state=%C3%A9").status_code == 400
+    admin(client, mock)
+    odd = client.post("/admin/api/logout", headers={"x-csrf-token": "\u00e9".encode("latin-1")})
+    assert odd.status_code == 403

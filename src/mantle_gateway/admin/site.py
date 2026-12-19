@@ -41,6 +41,11 @@ def _asset(name: str) -> bytes:
     return resources.files(__package__).joinpath("static", name).read_bytes()
 
 
+def _same(presented: str, expected: str) -> bool:
+    """Constant-time comparison that also copes with non-ASCII input (compare_digest on str does not)."""
+    return bool(expected) and secrets.compare_digest(presented.encode(), str(expected).encode())
+
+
 def json_response(data: Any, status: int = 200) -> JSONResponse:
     return JSONResponse(data, status_code=status, headers=HEADERS)
 
@@ -103,8 +108,8 @@ class Site:
         session = self.session_of(request)
         if session is None:
             raise HTTPException(status_code=401, detail="Sign in required")
-        if request.method not in ("GET", "HEAD") and not secrets.compare_digest(
-            request.headers.get("x-csrf-token", ""), session["csrf"]
+        if request.method not in ("GET", "HEAD") and not _same(
+            request.headers.get("x-csrf-token", ""), session.get("csrf", "")
         ):
             raise HTTPException(status_code=403, detail="Missing or invalid CSRF token")
         return session
@@ -163,7 +168,7 @@ class Site:
             if (
                 pending is None
                 or not params.get("code")
-                or not secrets.compare_digest(params.get("state", ""), pending["state"])
+                or not _same(params.get("state", ""), pending.get("state", ""))
             ):
                 return self.page(
                     "Sign-in failed", "This sign-in attempt has expired or was not started here.", 400

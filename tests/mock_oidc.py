@@ -110,6 +110,8 @@ def add_oidc_routes(app: FastAPI) -> None:
             "email": user["email"],
             "name": user["name"],
         }
+        if "email_verified" in user:
+            id_claims["email_verified"] = user["email_verified"]
         if broken == "expired":
             id_claims |= {"iat": now - 7200, "exp": now - 3600}
         signer = other_key if broken == "signature" else key

@@ -12,6 +12,12 @@ from ..security.usage_store import METRICS, SECURITY_EVENTS, SEP, hours_between
 RANGES = {"24h": (24, "hour"), "7d": (24 * 7, "hour"), "30d": (24 * 30, "day")}
 
 
+def _parts(field: str) -> tuple[str, str, str]:
+    """(key, model or end user, metric) of a rollup field; a malformed field counts for nothing."""
+    parts = field.split(SEP)
+    return (parts[0], parts[1], parts[2]) if len(parts) == 3 else ("", "", "")
+
+
 def blank() -> dict:
     return dict.fromkeys(METRICS, 0)
 
@@ -37,7 +43,7 @@ async def summarize(
             stamp = stamp.replace(hour=0)
         point = series.setdefault(stamp.isoformat(), blank())
         for field, value in row.items():
-            key_id, model, metric = field.split(SEP)
+            key_id, model, metric = _parts(field)
             if metric not in totals or (visible is not None and key_id not in visible):
                 continue
             keys.setdefault(key_id, blank())[metric] += value
@@ -48,7 +54,9 @@ async def summarize(
             models.setdefault(model, blank())[metric] += value
     for row in user_rows:
         for field, value in row.items():
-            key_id, user, metric = field.split(SEP)
+            key_id, user, metric = _parts(field)
+            if metric not in totals:
+                continue
             if visible is not None and key_id not in visible:
                 continue
             if principal is None or key_id == principal:

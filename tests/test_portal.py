@@ -357,3 +357,19 @@ def test_portal_can_run_without_the_admin_ui(gateway, mock, server):
     assert client.get("/admin", follow_redirects=False).status_code == 404
     jo = sign_in(client, mock, USER)
     assert chat(client, headers=bearer(new_key(client, jo)[1])).status_code == 200
+
+
+def test_an_unverified_email_address_does_not_name_keys(gateway, mock, server):
+    """Some providers let people type any address into their profile; it must not label their keys."""
+    client = gateway(redis=fake_redis(server), **PORTAL)
+    claimed = {**OTHER, "email": USER["email"], "email_verified": False}
+    headers = sign_in(client, mock, claimed)
+    me = client.get("/portal/api/me").json()
+    assert me["email"] == "" and me["name"] == "Sam Other"
+    key_id, _ = new_key(client, headers)
+    assert key_id == "u-4-laptop"
+    entry = client.app.state.security.identity.managed_entries[key_id]
+    assert entry.owner == "Sam Other" and entry.user == "u-4"
+    # A verified address (or a provider that does not say) is used as before.
+    headers = sign_in(client, mock, {**USER, "email_verified": True})
+    assert new_key(client, headers)[0] == "jo@example.com-laptop"

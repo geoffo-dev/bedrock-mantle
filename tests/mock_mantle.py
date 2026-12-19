@@ -104,6 +104,11 @@ def create_mock_app() -> FastAPI:
     async def chat(request: Request):
         body = await request.json()
         model = body.get("model")
+        if str(model).startswith("missing-"):
+            return JSONResponse(
+                status_code=404,
+                content={"error": {"message": f"Model {model} not found", "type": "not_found_error"}},
+            )
         if body.get("stream"):
 
             def gen():

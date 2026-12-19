@@ -40,10 +40,19 @@ def hours_between(start: datetime, end: datetime) -> list[str]:
     return out
 
 
-def _increments(event: dict) -> tuple[dict[str, int], dict[str, int]]:
-    """(per key+model, per key+end user) counter increments for one request event."""
-    principal = event.get("principal") or "-"
-    model = event.get("model") or "-"
+def _label(value: object) -> str:
+    """A client-supplied value made safe to use inside a rollup field name."""
+    return "".join(c if c.isprintable() else " " for c in str(value))[:200].strip() or "-"
+
+
+def _increments(event: dict, known_model: bool = True) -> tuple[dict[str, int], dict[str, int]]:
+    """(per key+model, per key+end user) counter increments for one request event.
+
+    `known_model` is False when the model name is only something a client typed (not configured here
+    and not accepted upstream): such names are counted together, so clients cannot mint rollup fields.
+    """
+    principal = _label(event.get("principal") or "-")
+    model = _label(event.get("model") or "-") if known_model else "-"
     name = event.get("event")
     values = {
         "requests": 1,
@@ -57,7 +66,7 @@ def _increments(event: dict) -> tuple[dict[str, int], dict[str, int]]:
     by_model = {SEP.join((principal, model, m)): v for m, v in values.items() if v}
     by_user: dict[str, int] = {}
     if event.get("end_user"):
-        user = str(event["end_user"])[:200].replace(SEP, " ")
+        user = _label(event["end_user"])
         by_user = {
             SEP.join((principal, user, m)): v
             for m, v in values.items()
@@ -78,12 +87,12 @@ class MemoryUsageStore:
         self._events: deque[dict] = deque(maxlen=events_max)
         self._last: dict[str, str] = {}
 
-    def record(self, event: dict) -> None:
+    def record(self, event: dict, known_model: bool = True) -> None:
         self._events.append(event)
         if "status" not in event:  # admin events are not requests
             return
         hour = hour_key(datetime.now(UTC))
-        by_model, by_user = _increments(event)
+        by_model, by_user = _increments(event, known_model)
         for field, value in by_model.items():
             self._models[hour][field] += value
         for field, value in by_user.items():
@@ -125,13 +134,13 @@ class RedisUsageStore:
         self._last: dict[str, str] = {}
         self._warned = 0.0
 
-    def record(self, event: dict) -> None:
+    def record(self, event: dict, known_model: bool = True) -> None:
         if len(self._events) < _PENDING_EVENTS_MAX:  # under a flood the totals stay exact; rows are sampled
             self._events.append(event)
         if "status" not in event:
             return
         hour = hour_key(datetime.now(UTC))
-        by_model, by_user = _increments(event)
+        by_model, by_user = _increments(event, known_model)
         for field, value in by_model.items():
             self._models[hour][field] += value
         for field, value in by_user.items():
