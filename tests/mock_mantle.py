@@ -387,6 +387,40 @@ def create_mock_app() -> FastAPI:
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 
+    # ---------------------------------------------------------------- bedrock-runtime ApplyGuardrail
+    @app.post("/guardrail/{guardrail_id}/version/{version}/apply")
+    async def apply_guardrail(guardrail_id: str, request: Request):
+        """'FORBIDDEN' in the text is blocked, 'Jane Doe' is anonymised; guardrail 'broken' fails."""
+        if guardrail_id == "broken":
+            return JSONResponse(status_code=500, content={"message": "Internal failure"})
+        body = await request.json()
+        texts = [c["text"]["text"] for c in body["content"]]
+        if any("FORBIDDEN" in t for t in texts):
+            return {
+                "action": "GUARDRAIL_INTERVENED",
+                "outputs": [{"text": "Sorry, that topic is not allowed."}],
+                "assessments": [
+                    {
+                        "topicPolicy": {
+                            "topics": [{"name": "secret-project", "type": "DENY", "action": "BLOCKED"}]
+                        }
+                    }
+                ],
+            }
+        if any("Jane Doe" in t for t in texts):
+            return {
+                "action": "GUARDRAIL_INTERVENED",
+                "outputs": [{"text": t.replace("Jane Doe", "{NAME}")} for t in texts],
+                "assessments": [
+                    {
+                        "sensitiveInformationPolicy": {
+                            "piiEntities": [{"type": "NAME", "match": "Jane Doe", "action": "ANONYMIZED"}]
+                        }
+                    }
+                ],
+            }
+        return {"action": "NONE", "outputs": [], "assessments": [{}]}
+
     # ---------------------------------------------------------------- bedrock-runtime embeddings
     @app.post("/model/{model_id:path}/invoke")
     async def invoke(model_id: str, request: Request):

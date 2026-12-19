@@ -61,6 +61,27 @@ class Settings(BaseSettings):
     # Server
     request_timeout: float = 600.0
     log_level: str = "INFO"
+    log_format: Literal["text", "json"] = "text"
+    max_body_bytes: int = 100 * 1024 * 1024  # 0 = unlimited
+
+    # Optional security controls (all off by default; see README "Security controls")
+    security_config: str | None = None  # security.yaml: named keys, per-key policy, limits, DLP detectors
+    auth_fail_limit: int = 0  # failed auth attempts per client address per minute before 429 (0 = off)
+    audit_log: bool = False  # one JSON line per /v1 request on stdout
+    audit_log_content: bool = False  # also record prompt / response text (sensitive!)
+    audit_content_max_bytes: int = 16384
+    audit_user_header: str = ""  # e.g. x-openwebui-user-email: recorded as end_user in audit events
+    metrics_enabled: bool = False  # Prometheus /metrics
+    metrics_token: str = ""  # Bearer token required for /metrics when set
+    redis_url: str | None = None  # share rate-limit counters across replicas
+    rate_limit_fail_open: bool = True  # if Redis is down: per-replica limits (true) or 503 (false)
+    dlp_enabled: bool = False  # built-in pattern scanning of prompts
+    guardrail_id: str | None = None  # Bedrock guardrail ID or ARN to apply to prompts
+    guardrail_version: str = "DRAFT"
+    guardrail_fail_open: bool = False  # if ApplyGuardrail fails: let the request through (true) or 503
+    guardrail_timeout: float = 10.0
+    inspect_scope: Literal["last_user", "all"] = "last_user"
+    inspect_output: bool = False  # also inspect model output (streams: detect-only)
 
     @property
     def api_keys(self) -> list[str]:

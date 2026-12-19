@@ -14,8 +14,11 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import HTTPException, Request
 
-from ..catalog import Catalog
+from ..catalog import Catalog, ResolvedModel
 from ..config import Settings
+from ..security.context import RequestContext
+from ..security.core import Security
+from ..security.usage import StreamTap
 from ..sse import DONE, iter_sse, sse_data
 from ..translate.common import TranslationError
 from ..upstream import Upstream
@@ -40,10 +43,41 @@ async def read_json(request: Request) -> dict:
     return body
 
 
+def guard(request: Request) -> tuple[Security, RequestContext]:
+    return request.app.state.security, request.state.ctx
+
+
+def authorize_model(request: Request, name: object) -> ResolvedModel:
+    """Resolve the requested model, enforcing the gateway catalog and the caller's model policy."""
+    security, ctx = guard(request)
+    catalog: Catalog = request.app.state.catalog
+    if not isinstance(name, str) or not name:
+        raise HTTPException(status_code=400, detail="'model' is required")
+    if not catalog.is_allowed(name):
+        raise HTTPException(status_code=404, detail=f"Model {name!r} is not enabled on this gateway")
+    model = catalog.resolve(name)
+    ctx.model, ctx.upstream_model, ctx.model_known = model.public_id, model.upstream_id, model.configured
+    security.check_model(ctx, name, model.public_id, model.upstream_id)
+    return model
+
+
+async def screen_request(request: Request, body: dict, kind: str) -> None:
+    """Content inspection (may block or redact in place), then the caller's output-token cap."""
+    security, ctx = guard(request)
+    await security.inspect_request(ctx, body, kind)
+    if kind != "embeddings":
+        security.cap_tokens(ctx, body, kind)
+
+
 async def translate_stream(
-    resp: httpx.Response, translator, events: AsyncIterator[tuple[str | None, str]] | None = None
+    resp: httpx.Response,
+    translator,
+    events: AsyncIterator[tuple[str | None, str]] | None = None,
+    request: Request | None = None,
 ) -> AsyncIterator[bytes]:
     """Re-emit an upstream stream (SSE unless `events` is given) as OpenAI chat.completion.chunk events."""
+    security, ctx = guard(request) if request else (None, None)
+    tap = StreamTap(ctx, capture_text=True) if security and security.want_output_text else None
     try:
         async for event, data in events or iter_sse(resp.aiter_lines()):
             if data.strip() == "[DONE]":
@@ -53,6 +87,8 @@ async def translate_stream(
             except ValueError:
                 continue
             for chunk in translator.feed(event, obj):
+                if tap:
+                    tap.feed_obj(chunk)
                 yield sse_data(chunk)
             if translator.done:
                 break
@@ -65,15 +101,28 @@ async def translate_stream(
         )
     finally:
         await resp.aclose()
+        if ctx:
+            ctx.merge_usage(getattr(translator, "usage", None))
     yield DONE
+    if tap:
+        await security.finish_stream(ctx, tap.text)
 
 
-async def relay_bytes(resp: httpx.Response) -> AsyncIterator[bytes]:
+async def relay_bytes(resp: httpx.Response, request: Request | None = None) -> AsyncIterator[bytes]:
+    """Relay an upstream body untouched, metering it (and capturing its text) only when something needs it."""
+    security, ctx = guard(request) if request else (None, None)
+    tap = None
+    if security and (security.metering or security.want_output_text):
+        tap = StreamTap(ctx, capture_text=security.want_output_text)
     try:
         async for chunk in resp.aiter_bytes():
+            if tap:
+                tap.feed(chunk)
             yield chunk
     finally:
         await resp.aclose()
+    if tap and tap.capture_text:
+        await security.finish_stream(ctx, tap.text)
 
 
 def _is_public_host(host: str) -> bool:
@@ -105,13 +154,16 @@ async def inline_remote_images(
         host = urlparse(url).hostname or ""
         if not await asyncio.to_thread(_is_public_host, host):
             raise TranslationError(f"Refusing to fetch image from non-public host {host!r}")
+        content = bytearray()
         try:
-            r = await client.get(url, follow_redirects=False, timeout=30)
+            async with client.stream("GET", url, follow_redirects=False, timeout=30) as r:
+                if r.status_code >= 400:
+                    raise TranslationError(f"Could not fetch image {url}: HTTP {r.status_code}")
+                async for chunk in r.aiter_bytes():  # stop reading as soon as the cap is passed
+                    content += chunk
+                    if len(content) > settings.max_image_bytes:
+                        raise TranslationError(f"Image {url} exceeds {settings.max_image_bytes} bytes")
+                media_type = (r.headers.get("content-type") or "image/png").split(";")[0].strip()
         except httpx.HTTPError as exc:
             raise TranslationError(f"Could not fetch image {url}: {exc}") from exc
-        if r.status_code >= 400:
-            raise TranslationError(f"Could not fetch image {url}: HTTP {r.status_code}")
-        if len(r.content) > settings.max_image_bytes:
-            raise TranslationError(f"Image {url} exceeds {settings.max_image_bytes} bytes")
-        media_type = (r.headers.get("content-type") or "image/png").split(";")[0].strip()
-        set_source(block, media_type, base64.b64encode(r.content).decode())
+        set_source(block, media_type, base64.b64encode(bytes(content)).decode())

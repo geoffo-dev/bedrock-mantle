@@ -1,0 +1,44 @@
+# Mantle Gateway security policy (optional).
+#
+# Point SECURITY_CONFIG at a copy of this file. It holds named API keys, what each may do, rate limits
+# and the DLP detectors. Unknown fields are rejected at startup, so a typo cannot silently disable a control.
+#
+# Create a key and its entry with:   python -m mantle_gateway.security new-key open-webui
+# Only the SHA-256 of a key is stored here; the file is not a credential store.
+# Keys in the API_KEY environment variable keep working and act as the principal "default".
+
+defaults:                      # applied to every key (including API_KEY keys) unless the key overrides it
+  # models: ["claude-*"]       # glob patterns matched against the alias or the Bedrock model ID
+  # endpoints: [chat, embeddings, messages, responses, models]
+  # max_tokens: 16000          # cap on requested output tokens
+  limits:
+    requests_per_minute: 120
+    tokens_per_minute: 400000  # input + output tokens, checked before each request
+    concurrent: 8              # in-flight requests (counted per replica)
+
+keys:
+  - id: open-webui             # appears as "principal" in audit events and metrics
+    key_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    models: ["claude-*", "titan-embed-v2"]
+    endpoints: [chat, embeddings, models]
+    limits:
+      tokens_per_day: 20000000 # resets at 00:00 UTC
+  - id: ci-agents
+    key_sha256: "1111111111111111111111111111111111111111111111111111111111111111"
+    endpoints: [messages]
+    max_tokens: 8000
+    inspect: false             # exempt from content inspection
+    # disabled: true           # revoke without deleting the entry
+
+dlp:                           # used when DLP_ENABLED=true
+  detectors:                   # block | redact | log | off   (defaults shown)
+    aws_access_key: block
+    private_key: block
+    github_token: block
+    slack_token: block
+    api_key: block             # sk-... style keys
+    jwt: log
+    credit_card: redact        # Luhn-checked
+    email: "off"
+  custom:
+    - {name: internal-project, pattern: "PRJ-[0-9]{6}", action: log}

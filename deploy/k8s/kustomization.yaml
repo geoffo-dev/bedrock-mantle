@@ -20,6 +20,15 @@ configMapGenerator:
       - AWS_REGION=us-east-1
       - LOG_LEVEL=INFO
       - REASONING_FORMAT=reasoning_content
+      # Optional security controls (README "Security controls"). For per-key policy and limits, add
+      # security.yaml to the models ConfigMap above and set SECURITY_CONFIG=/app/config/security.yaml.
+      # - AUDIT_LOG=true
+      # - LOG_FORMAT=json
+      # - METRICS_ENABLED=true
+      # - DLP_ENABLED=true
+      # - GUARDRAIL_ID=<guardrail id>
+      # - REDIS_URL=redis://redis.mantle-gateway.svc:6379/0
+      # - FORWARDED_ALLOW_IPS=<ingress pod CIDR>
 images:
   - name: ghcr.io/geoffo-dev/bedrock-mantle
     newTag: latest   # pin a release tag or digest in production

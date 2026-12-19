@@ -75,7 +75,9 @@ Mantle is regional. Set `AWS_REGION` to a Mantle region (for example `us-east-1`
 | `CLAUDE_PROMPT_CACHING` | `false` | Add top-level `cache_control` (automatic prompt caching) to Claude requests. |
 | `FETCH_REMOTE_IMAGES` | `true` | Inline http(s) image URLs for Claude. Private / internal addresses are always refused. |
 | `REQUEST_TIMEOUT` | `600` | Upstream timeout in seconds. |
-| `LOG_LEVEL` | `INFO` | Prompts and completions are never logged. |
+| `LOG_LEVEL` | `INFO` | Prompts and completions are never logged (unless you opt in with `AUDIT_LOG_CONTENT`). |
+
+The optional security settings are listed under [Security controls](#security-controls).
 
 ### `models.yaml`
 
@@ -108,6 +110,85 @@ Routing rules (override with `api:` / `base:` per model):
 Anthropic-style IDs such as `claude-opus-5-5` are mapped to `anthropic.claude-opus-5-5` automatically.
 
 **`api: bedrock`** sends Claude to bedrock-runtime `InvokeModel` (same Messages translation, streamed over AWS event stream) instead of Mantle. Use it where Mantle's regional catalogue lacks a Claude model, or for `eu.` / `global.` inference profiles, which Mantle doesn't support. Mantle eu-west-2, for example, serves no Claude, while bedrock-runtime eu-west-2 has `anthropic.claude-opus-5-5` and `eu.anthropic.claude-sonnet-5-5`. Set the model's `id` to the Bedrock model or inference-profile ID. IAM needs `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the model or profile. The `/v1/messages` passthrough still goes to Mantle.
+
+## Security controls
+
+The gateway sits between every client and Bedrock, so it can also enforce and record. Each control below is **optional and off by default**; with none configured the gateway behaves as before.
+
+| Control | Turn on with | What it does |
+|---|---|---|
+| Named keys and per-key policy | `SECURITY_CONFIG` | Keys stored as SHA-256 hashes, each with its own allowed models, endpoints, output-token cap and limits. |
+| Rate limits and quotas | `limits:` in `security.yaml` | Requests/min, tokens/min, tokens/day and concurrent requests per key. Returns `429` with `retry-after`. |
+| Content inspection | `DLP_ENABLED`, `GUARDRAIL_ID` | Scans prompts before they reach a model: built-in secret/card patterns and/or a Bedrock guardrail. Blocks, redacts or just records. |
+| Audit log | `AUDIT_LOG` | One JSON line per `/v1` request on stdout: who, which model, tokens, latency, outcome, findings. |
+| Metrics | `METRICS_ENABLED` | Prometheus `/metrics`. |
+
+Always on: a request ID on every response (`x-request-id`, taken from the request when it sends one), a request body limit (`MAX_BODY_BYTES`), and the model allow-list on every route including `/v1/messages` and `/v1/responses`.
+
+### Keys and policy
+
+```bash
+python -m mantle_gateway.security new-key open-webui   # prints the key and its security.yaml entry
+```
+
+See [`config/security.example.yaml`](config/security.example.yaml). `defaults` apply to every key; a key overrides them field by field. Keys in `API_KEY` keep working as the principal `default`. A request outside a key's policy gets `403`, and `/v1/models` lists only the models the key may use.
+
+### Rate limits
+
+Limits use fixed windows (a minute, a UTC day). Token limits are checked before a request and charged when its usage is known, so a key can overshoot by the requests in flight at that moment.
+
+Counters live in memory, so by default each replica enforces the limit separately. Set `REDIS_URL` to share them and make the limits exact across replicas; that costs one Redis round trip per request. If Redis is unreachable the gateway falls back to per-replica counting, or returns `503` with `RATE_LIMIT_FAIL_OPEN=false`. Concurrency is always counted per replica.
+
+`AUTH_FAIL_LIMIT=n` locks a client address out for the rest of the minute after `n` failed keys. Client addresses come from `X-Forwarded-For`, so set `FORWARDED_ALLOW_IPS` to your ingress or load balancer range (the image default `*` trusts any sender).
+
+### Content inspection
+
+- **DLP** (`DLP_ENABLED=true`) runs locally, with no network call. Each detector's action is `block` (the request is refused with `400`), `redact` (the match is replaced before the model sees it), `log` or `off`. Add your own patterns under `dlp.custom`.
+- **Bedrock Guardrails** (`GUARDRAIL_ID`, `GUARDRAIL_VERSION`) calls `ApplyGuardrail`, one extra AWS call per request, billed by AWS. A blocked request is refused with the guardrail's message; masked PII is substituted into the prompt. IAM needs `bedrock:ApplyGuardrail`. If the call fails the request is refused with `503`, unless `GUARDRAIL_FAIL_OPEN=true`.
+- By default only the **new turn** is inspected (`INSPECT_SCOPE=last_user`: the messages after the last assistant reply). Clients resend the whole conversation each time, so this inspects each message once. `INSPECT_SCOPE=all` inspects the system prompt and full history on every request.
+- `INSPECT_OUTPUT=true` also inspects model output. Non-streaming responses can be blocked or redacted. A stream has already been sent by the time it can be judged, so findings on streams are recorded in the audit log and metrics but not enforced.
+- Images, documents and tool-call arguments are not inspected.
+
+### Audit log
+
+```json
+{"ts":"2026-12-19T10:16:09.580+00:00","event":"inspection_blocked","request_id":"7c6d…","principal":"open-webui",
+ "client_ip":"10.0.4.17","method":"POST","path":"/v1/chat/completions","endpoint":"chat","model":"claude-opus-5-5",
+ "upstream_model":"anthropic.claude-opus-5-5","stream":false,"status":400,"duration_ms":1,"bytes_in":99,"bytes_out":130,
+ "input_tokens":0,"output_tokens":0,"detail":"Request blocked by content policy (aws_access_key)",
+ "findings":[{"engine":"dlp","detector":"aws_access_key","action":"block","where":"input","count":1}]}
+```
+
+- `event` is `request_completed`, or the control that ended or flagged the request: `auth_failure`, `policy_denied`, `rate_limited`, `inspection_blocked`, `inspection_flagged`. These are the ones to alert on.
+- Events are written by a background thread. If the log pipe stalls, events are dropped and counted (`mantle_gateway_audit_events_dropped_total`) rather than delaying requests.
+- `AUDIT_USER_HEADER=x-openwebui-user-email` records the end user Open WebUI forwards (`ENABLE_FORWARD_USER_INFO_HEADERS`) as `end_user`.
+- Prompts and responses are **not** logged. `AUDIT_LOG_CONTENT=true` adds the inspected request text and the response text, truncated to `AUDIT_CONTENT_MAX_BYTES` and with every DLP match masked when DLP is on. That makes the log store as sensitive as the conversations themselves.
+- Metering a plain-chat stream needs `stream_options.include_usage`, so the gateway requests it when the audit log, metrics or token limits are on; the client then also receives the final usage chunk.
+- `LOG_FORMAT=json` switches the ordinary application log to JSON lines with the request ID.
+
+### Metrics
+
+`METRICS_ENABLED=true` serves `/metrics` (set `METRICS_TOKEN` to require `Authorization: Bearer`). Series: `mantle_gateway_requests_total{endpoint,model,status,outcome}`, `…_request_duration_seconds`, `…_tokens_total{principal,model,direction}`, `…_in_flight_requests`, `…_security_events_total{event}`, `…_inspection_findings_total`, `…_limiter_errors_total`, `…_audit_events_dropped_total`.
+
+### Settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SECURITY_CONFIG` | – | Path to `security.yaml`. |
+| `MAX_BODY_BYTES` | `104857600` | Largest request body accepted (`0` = unlimited). |
+| `AUTH_FAIL_LIMIT` | `0` | Failed keys per client address per minute before `429` (`0` = off). |
+| `REDIS_URL` | – | Share rate-limit counters across replicas. |
+| `RATE_LIMIT_FAIL_OPEN` | `true` | Redis down: per-replica limits (`true`) or `503` (`false`). |
+| `DLP_ENABLED` | `false` | Built-in pattern scanning. |
+| `GUARDRAIL_ID` / `GUARDRAIL_VERSION` | – / `DRAFT` | Bedrock guardrail to apply. |
+| `GUARDRAIL_FAIL_OPEN` / `GUARDRAIL_TIMEOUT` | `false` / `10` | Behaviour and time limit when `ApplyGuardrail` fails. |
+| `INSPECT_SCOPE` | `last_user` | `last_user` or `all`. |
+| `INSPECT_OUTPUT` | `false` | Also inspect model output. |
+| `AUDIT_LOG` | `false` | JSON audit events on stdout. |
+| `AUDIT_LOG_CONTENT` / `AUDIT_CONTENT_MAX_BYTES` | `false` / `16384` | Record prompt and response text. |
+| `AUDIT_USER_HEADER` | – | Request header recorded as `end_user`. |
+| `METRICS_ENABLED` / `METRICS_TOKEN` | `false` / – | Prometheus endpoint and its optional token. |
+| `LOG_FORMAT` | `text` | `text` or `json`. |
 
 ## How requests are translated
 
@@ -154,7 +235,7 @@ kubectl apply -k deploy/k8s
 - Set `AWS_REGION` and the image tag in `kustomization.yaml`.
 - Point an in-cluster Open WebUI at `http://mantle-gateway.mantle-gateway.svc:8080/v1` with the same `API_KEY`.
 
-The gateway is stateless, so scale replicas freely. Streams are long-lived HTTP responses. If you put an Ingress in front, raise its read timeout and disable response buffering.
+The gateway is stateless, so scale replicas freely (with rate limits, set `REDIS_URL` if they must be exact across replicas). Streams are long-lived HTTP responses. If you put an Ingress in front, raise its read timeout and disable response buffering.
 
 Images are built by CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and pushed to `ghcr.io/geoffo-dev/bedrock-mantle` (amd64 + arm64) on every push to `main` and on `v*` tags.
 
@@ -177,7 +258,8 @@ Layout: `src/mantle_gateway/`
 - `routes/`: HTTP endpoints.
 - `translate/`: the protocol translators.
 - `catalog.py`: model discovery and routing rules.
-- `auth.py`: inbound keys and Bedrock tokens.
+- `auth.py`: inbound auth dependency and Bedrock tokens.
+- `security/`: optional controls (identity and policy, limits, inspection, audit log, metrics).
 - `upstream.py`: HTTP client, retries, error mapping.
 
 ## Limitations

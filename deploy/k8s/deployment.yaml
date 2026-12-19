@@ -14,6 +14,11 @@ spec:
   template:
     metadata:
       labels: {}
+      # With METRICS_ENABLED=true, let Prometheus scrape the pods:
+      # annotations:
+      #   prometheus.io/scrape: "true"
+      #   prometheus.io/port: "8080"
+      #   prometheus.io/path: /metrics
     spec:
       serviceAccountName: mantle-gateway
       automountServiceAccountToken: true   # needed for IRSA / Pod Identity; set false with an API key

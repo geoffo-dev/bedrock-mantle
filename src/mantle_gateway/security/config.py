@@ -1,0 +1,87 @@
+"""security.yaml: named API keys, per-key policy, limits and DLP detectors. Entirely optional."""
+
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from ..config import Settings
+
+log = logging.getLogger(__name__)
+
+Endpoint = Literal["chat", "embeddings", "messages", "responses", "models"]
+Action = Literal["block", "redact", "log", "off"]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a typo in a security file must not silently disable a control
+
+
+class Limits(_Strict):
+    requests_per_minute: int | None = None
+    tokens_per_minute: int | None = None
+    tokens_per_day: int | None = None
+    concurrent: int | None = None
+
+    def merged(self, base: Limits) -> Limits:
+        own = self.model_dump(exclude_none=True)
+        return Limits(**{**base.model_dump(), **own})
+
+    @property
+    def any(self) -> bool:
+        return any(v is not None for v in self.model_dump().values())
+
+
+class PolicyFields(_Strict):
+    models: list[str] | None = None  # glob patterns; None = any model the gateway serves
+    endpoints: list[Endpoint] | None = None  # None = all
+    max_tokens: int | None = None  # cap on requested output tokens
+    limits: Limits = Field(default_factory=Limits)
+    inspect: bool | None = None  # False exempts the key from content inspection
+
+
+class KeyEntry(PolicyFields):
+    id: str
+    key_sha256: str
+    disabled: bool = False
+
+    @field_validator("key_sha256")
+    @classmethod
+    def _hex(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", v):
+            raise ValueError("key_sha256 must be the 64-character hex SHA-256 of the key")
+        return v
+
+
+class CustomPattern(_Strict):
+    name: str
+    pattern: str
+    action: Literal["block", "redact", "log"] = "log"
+
+
+class DlpConfig(_Strict):
+    detectors: dict[str, Action] = Field(default_factory=dict)
+    custom: list[CustomPattern] = Field(default_factory=list)
+
+
+class SecurityFile(_Strict):
+    defaults: PolicyFields = Field(default_factory=PolicyFields)
+    keys: list[KeyEntry] = Field(default_factory=list)
+    dlp: DlpConfig = Field(default_factory=DlpConfig)
+
+
+def load_security_file(settings: Settings) -> SecurityFile:
+    if not settings.security_config:
+        return SecurityFile()
+    path = Path(settings.security_config)
+    if not path.is_file():
+        raise FileNotFoundError(f"SECURITY_CONFIG points to a missing file: {path}")
+    sec = SecurityFile.model_validate(yaml.safe_load(path.read_text()) or {})
+    log.info("Loaded security config from %s: %d named keys", path, len(sec.keys))
+    return sec
