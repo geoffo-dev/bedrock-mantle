@@ -57,7 +57,7 @@ class Oidc:
         self._config: dict | None = None
         self._config_at = 0.0
         self._keys: dict[str, Any] = {}
-        self._keys_at = 0.0
+        self._keys_at = float("-inf")  # never fetched; the monotonic clock can itself be near zero
 
     async def _get_json(self, url: str, **kwargs) -> dict:
         try:

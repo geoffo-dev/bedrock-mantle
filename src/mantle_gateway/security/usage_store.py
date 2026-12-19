@@ -130,7 +130,7 @@ class RedisUsageStore:
         self._users: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
         self._events: list[dict] = []
         self._last: dict[str, str] = {}
-        self._warned = 0.0
+        self._warned = float("-inf")
 
     def record(self, event: dict, known_model: bool = True) -> None:
         if len(self._events) < _PENDING_EVENTS_MAX:  # under a flood the totals stay exact; rows are sampled

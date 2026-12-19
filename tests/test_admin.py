@@ -467,3 +467,17 @@ def test_non_ascii_state_and_csrf_are_refused_not_crashed(gateway, mock):
     admin(client, mock)
     odd = client.post("/admin/api/logout", headers={"x-csrf-token": "\u00e9".encode("latin-1")})
     assert odd.status_code == 403
+
+
+def test_sign_in_works_when_the_monotonic_clock_is_near_zero(gateway, mock, monkeypatch):
+    """On a host that has just booted, time.monotonic() is small; the first key fetch must still happen."""
+    import mantle_gateway.admin.oidc as oidc
+
+    class Clock:
+        @staticmethod
+        def monotonic():
+            return 5.0
+
+    monkeypatch.setattr(oidc, "time", Clock)
+    client = gateway(**ADMIN_SETTINGS)
+    assert sign_in(client, mock).status_code == 302

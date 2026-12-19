@@ -128,7 +128,7 @@ class RedisLimiter:
         self._fallback = MemoryLimiter()
         self._on_error = on_error
         self._prefix = prefix
-        self._last_warned = 0.0
+        self._last_warned = float("-inf")
 
     def _keys(self, pid: str, now: float) -> tuple[str, str, str, str]:
         minute, day = _windows(now)
