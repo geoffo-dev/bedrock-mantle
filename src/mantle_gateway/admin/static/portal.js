@@ -11,6 +11,32 @@ function expiryCell(key) {
   return [date, " ", h("span", { class: days <= 14 ? "pill warning" : "muted" }, days === 1 ? "1 day left" : `${days} days left`)];
 }
 
+const OUTCOMES = {
+  request_completed: ["Completed", ""],
+  inspection_flagged: ["Flagged", "warning"],
+  rate_limited: ["Rate limited", "warning"],
+  policy_denied: ["Not allowed", "serious"],
+  inspection_blocked: ["Blocked", "critical"],
+};
+
+function requestTable(rows) {
+  const detail = (e) => {
+    const findings = (e.findings || []).map((f) => `${f.detector} (${f.action})`);
+    return findings.length ? findings.join(", ") : e.event === "request_completed" && e.status < 400 ? "" : e.detail || "";
+  };
+  return table([
+    { title: "Time", cls: "nowrap", cell: (e) => when(e.ts) },
+    { title: "Result", cell: (e) => { const [label, kind] = OUTCOMES[e.event] || [e.event, ""]; return h("span", { class: "pill " + kind }, label); } },
+    { title: "Key", cell: (e) => e.principal },
+    { title: "Model", cls: "nowrap", cell: (e) => e.model || h("span", { class: "muted" }, "–") },
+    { title: "Status", cls: "num", cell: (e) => e.status || "" },
+    { title: "Tokens in / out", cls: "num", cell: (e) => `${compact(e.input_tokens)} / ${compact(e.output_tokens)}` },
+    { title: "Time taken", cls: "num", cell: (e) => (e.duration_ms != null ? `${full.format(e.duration_ms)} ms` : "") },
+    { title: "Detail", cls: "detail", cell: detail },
+    { title: "Request ID", cls: "nowrap", cell: (e) => h("span", { class: "mono muted", title: e.request_id }, (e.request_id || "").slice(0, 8)) },
+  ], rows, "No recent requests.");
+}
+
 async function act(action) {
   try {
     await action();
@@ -77,7 +103,8 @@ async function route() {
   hideTip();
   try {
     const me = state.me;
-    const [list, usage] = await Promise.all([api("/keys"), api(`/usage?range=${state.range}`)]);
+    const keyQuery = state.logKey ? `&key=${encodeURIComponent(state.logKey)}` : "";
+    const [list, usage, recent] = await Promise.all([api("/keys"), api(`/usage?range=${state.range}`), api(`/events?limit=100${keyQuery}`)]);
     const used = Object.fromEntries(usage.keys.map((k) => [k.principal, k]));
     const canCreate = me.available && !me.blocked && list.keys.length < me.max_keys;
     const columns = [
@@ -114,6 +141,14 @@ async function route() {
         tile("Blocked or denied", usage.totals.inspection_blocked + usage.totals.policy_denied),
         tile("Errors", usage.totals.errors, "other 4xx / 5xx")),
       h("div", { class: "grid" }, usageCharts(usage)),
+      h("section", { class: "card" },
+        h("div", { class: "card-head" }, h("h2", null, "Recent requests"),
+          h("span", { class: "hint" }, "your last 100; prompts and responses are not recorded here"),
+          h("select", { "aria-label": "Key", onchange: (ev) => { state.logKey = ev.target.value; route(); } },
+            h("option", { value: "" }, "All keys"),
+            list.keys.map((k) => h("option", { value: k.id, selected: k.id === state.logKey }, k.id))),
+          h("button", { class: "ghost small", type: "button", onclick: route }, "Refresh")),
+        requestTable(recent.events)),
     ];
     if (id === state.renderId) view.replaceChildren(...content);
   } catch (err) {

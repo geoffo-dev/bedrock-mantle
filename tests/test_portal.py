@@ -160,6 +160,40 @@ def test_key_lifecycle_and_ownership(gateway, mock, server):
     assert [a for _, a in actions[-3:]] == ["rotate_key", "renew_key", "delete_key"]
 
 
+def test_people_see_their_own_requests_only_and_never_content(gateway, mock, server):
+    redis = fake_redis(server)
+    client = gateway(redis=redis, **PORTAL, audit_log=True, audit_log_content=True, dlp_enabled=True)
+    jo = sign_in(client, mock, USER)
+    _, laptop = new_key(client, jo, "laptop")
+    _, ci = new_key(client, jo, "ci")
+    assert chat(client, text="a very private question", headers=bearer(laptop)).status_code == 200
+    assert chat(client, text="key AKIAABCDEFGHIJKLMNOP", headers=bearer(ci)).status_code == 400
+    chat(client, text="someone else entirely")  # API_KEY traffic
+    sam = sign_in(client, mock, OTHER)
+    chat(client, headers=bearer(new_key(client, sam)[1]))
+    assert [e["principal"] for e in client.get("/portal/api/events").json()["events"]] == [
+        "sam@example.com-laptop"
+    ]
+    assert client.get("/portal/api/events?key=jo@example.com-laptop").json()["events"] == []
+
+    sign_in(client, mock, USER)
+    rows = client.get("/portal/api/events").json()["events"]
+    assert [(e["principal"], e["event"], e["status"]) for e in rows] == [
+        ("jo@example.com-ci", "inspection_blocked", 400),
+        ("jo@example.com-laptop", "request_completed", 200),
+    ]
+    assert rows[0]["findings"][0]["detector"] == "aws_access_key" and rows[1]["input_tokens"] > 0
+    assert "client_ip" not in rows[0] and "content" not in rows[0]
+    only = client.get("/portal/api/events?key=jo@example.com-laptop").json()["events"]
+    assert [e["principal"] for e in only] == ["jo@example.com-laptop"]
+
+    # captured prompt text goes to the audit log only: not to the portal, the admin API or Redis
+    boss = sign_in(client, mock, ADMIN, "admin")
+    assert boss and "private question" not in client.get("/admin/api/events").text
+    stream = client.portal.call(redis.xrange, "mgw:events")
+    assert len(stream) >= 4 and "private question" not in str(stream) and '"content":' not in str(stream)
+
+
 def test_keys_expire_and_can_be_renewed(gateway, mock, server):
     redis = fake_redis(server)
     client = gateway(redis=redis, **PORTAL, self_service_key_days=30)

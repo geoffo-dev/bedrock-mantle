@@ -245,7 +245,7 @@ That adds Prometheus (`localhost:9090`), Grafana (`localhost:3001`, `admin` / `a
 | Key detail | One key's usage by model and by end user (with `AUDIT_USER_HEADER`), and its recent requests ([screenshot](docs/img/admin-key-detail.png)). |
 | Activity | Recent requests and admin actions, filtered by key, event, model or end user ([screenshot](docs/img/admin-activity.png)). |
 
-**Data.** With `REDIS_URL` set, usage is shared by all replicas: hourly totals kept for `USAGE_RETENTION_DAYS`, plus the last `UI_EVENTS_MAX` events. Each replica batches its writes every 5 seconds, so Redis load does not grow with traffic (a replica that dies loses up to 5 seconds of statistics). Prompts and responses are never stored there. Without Redis the dashboard shows only the replica that served the page, since its last restart, and keys cannot be managed.
+**Data.** With `REDIS_URL` set, usage is shared by all replicas: hourly totals kept for `USAGE_RETENTION_DAYS`, plus the last `UI_EVENTS_MAX` events. Each replica batches its writes every 5 seconds, so Redis load does not grow with traffic (a replica that dies loses up to 5 seconds of statistics). Prompts and responses are never stored there, even with `AUDIT_LOG_CONTENT=true`. Without Redis the dashboard shows only the replica that served the page, since its last restart, and keys cannot be managed.
 
 **Keys.** Keys created in the UI live in Redis as SHA-256 hashes; the key itself is shown once. They take the same policy fields as `security.yaml`, plus an owner, a note and an expiry date. Changes reach other replicas within `KEY_REFRESH_SECONDS`. Keys from `security.yaml` and `API_KEY` are listed read-only. Managed keys are loaded whenever `REDIS_URL` is set, even if the UI is later turned off; delete them first if you want them gone.
 
@@ -290,7 +290,7 @@ The gateway refuses to start if the UI is enabled with any of these (other than 
 ![Key portal](docs/img/portal.png)
 
 - **Who may use it**: anyone whose `OIDC_USER_CLAIM` contains `OIDC_USER_VALUE` (default: Keycloak realm role `mantle-user`), and admins. `OIDC_USER_VALUE=*` allows everyone who can sign in.
-- **Keys**: up to `SELF_SERVICE_MAX_KEYS` per person, named `<email>-<name>`, shown once and stored as a hash. People can rotate, renew and delete their own keys and see their own usage, and nothing of anyone else's ([new key](docs/img/portal-new-key.png)).
+- **Keys**: up to `SELF_SERVICE_MAX_KEYS` per person, named `<email>-<name>`, shown once and stored as a hash. People can rotate, renew and delete their own keys and see their own usage and their last 100 requests (model, result, tokens, time taken, request ID; never prompt or response text), and nothing of anyone else's ([new key](docs/img/portal-new-key.png)).
 - **Expiry**: a key stops working `SELF_SERVICE_KEY_DAYS` after it was created, rotated or renewed. Renewing needs a sign-in, so someone who has left the identity provider loses access when their keys run out.
 - **Limits per person**: all of one person's keys draw on a single allowance, so a second key does not double it.
 - **Tiers**: the allowance comes from `tiers` in `security.yaml`. A person gets the first tier whose `groups` include one of their roles or groups; a tier without `groups` is open to everyone. Group changes take effect at the person's next sign-in to the portal. Someone who matches no tier (or when there are no tiers) gets the file's `defaults`, so end the list with a tier that has no `groups`.

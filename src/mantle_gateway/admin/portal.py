@@ -21,6 +21,21 @@ from .site import json_response as json
 from .usage import summarize
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
+_EVENT_FIELDS = (
+    "ts",
+    "event",
+    "request_id",
+    "principal",
+    "endpoint",
+    "model",
+    "stream",
+    "status",
+    "duration_ms",
+    "input_tokens",
+    "output_tokens",
+    "detail",
+    "findings",
+)
 _SHOWN = ("id", "note", "tier", "created_at", "expires_at", "expired", "disabled", "last_used")
 
 
@@ -109,6 +124,22 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
         data = await summarize(security, range, visible=visible)
         data.pop("users")
         return json(data)
+
+    @router.get("/api/events")
+    async def events(limit: int = 100, key: str | None = None, session: dict = Depends(signed_in)):
+        """The person's own recent requests (metadata only), newest first."""
+        visible = {e.id for e in identity.keys_of(session["sub"])}
+        if key is not None:
+            visible &= {key}
+        out = []
+        if visible:
+            await security.usage.flush()
+            for item in await security.usage.events(settings.ui_events_max):
+                if item.get("principal") in visible:
+                    out.append({name: item.get(name) for name in _EVENT_FIELDS})
+                    if len(out) >= max(1, min(limit, 500)):
+                        break
+        return json({"events": out})
 
     @router.post("/api/keys")
     async def create_key(request: Request, session: dict = Depends(signed_in)):

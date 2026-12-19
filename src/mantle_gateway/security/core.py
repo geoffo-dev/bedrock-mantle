@@ -288,8 +288,8 @@ class Security:
             event = build_event(ctx, duration, self.capture)
             if self.audit:
                 self.audit.emit(event)
-            if self.usage:
-                self.usage.record(event)
+            if self.usage:  # the UI's store never holds prompt or response text
+                self.usage.record({k: v for k, v in event.items() if k != "content"})
 
     def admin_event(
         self, ctx: RequestContext, name: str, admin: str | None, role: str = "admin", **fields: Any
