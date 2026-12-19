@@ -2,6 +2,8 @@
 
 A small, self-hosted **OpenAI-compatible gateway for Amazon Bedrock Mantle**. Point Open WebUI (or any OpenAI client) at it to use **Claude**, **GPT-5.x / GPT-6.x**, and the open-weight models (gpt-oss, Qwen, DeepSeek, Kimi, Gemma, Grok) on Bedrock. It also handles **embeddings** for RAG. It is a drop-in replacement for the retired Bedrock Access Gateway: one container, free, with no AWS-side infrastructure.
 
+**Guides:** [Deployment](docs/deployment.md), from a single container to Redis, Keycloak sign-in and self-service keys · [Connecting clients](docs/clients.md): Open WebUI, LibreChat, Claude Code, OpenCode.
+
 ## Why it's needed
 
 Bedrock Mantle (`https://bedrock-mantle.<region>.api.aws`) serves three different API surfaces from one host. Open WebUI only speaks Chat Completions against one base URL:
@@ -352,6 +354,8 @@ The gateway is stateless, so scale replicas freely (with rate limits, set `REDIS
 Images are built by CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and pushed to `ghcr.io/geoffo-dev/bedrock-mantle` (amd64 + arm64) on every push to `main` and on `v*` tags.
 
 ## Other clients
+
+Full setup for each client is in [docs/clients.md](docs/clients.md).
 
 - **Claude Code**: `ANTHROPIC_BASE_URL=http://localhost:8080 ANTHROPIC_AUTH_TOKEN=$API_KEY ANTHROPIC_MODEL=claude-opus-5-5 claude` (any gateway key works, including a self-service one). Requests go through `/v1/messages` unchanged, so any `anthropic-beta` flags the client sends must be supported by Mantle.
 - **Codex CLI / Responses clients**: base URL `http://localhost:8080/v1`, API key `$API_KEY`, wire API `responses`.
