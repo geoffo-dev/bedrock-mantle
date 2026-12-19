@@ -573,3 +573,40 @@ def test_example_security_config_is_valid():
     sec = SecurityFile.model_validate(yaml.safe_load(Path("config/security.example.yaml").read_text()))
     assert [k.id for k in sec.keys] == ["open-webui", "ci-agents"]
     Dlp(sec.dlp)
+
+
+def test_cors_is_off_by_default_and_limited_to_allowed_origins_on_v1(gateway):
+    origin = {"Origin": "https://chat.example.com"}
+    preflight = {
+        **origin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization",
+    }
+    plain = gateway()
+    assert "access-control-allow-origin" not in chat(plain, headers={**AUTH, **origin}).headers
+    assert plain.options("/v1/chat/completions", headers=preflight).status_code == 405
+
+    client = gateway(cors_allow_origins="https://chat.example.com/, https://other.example.com")
+    # the preflight carries no key and is answered without one
+    pre = client.options("/v1/chat/completions", headers=preflight)
+    assert pre.status_code == 200 and pre.headers["access-control-allow-origin"] == "https://chat.example.com"
+    assert "authorization" in pre.headers["access-control-allow-headers"].lower()
+    ok = chat(client, headers={**AUTH, **origin})
+    assert ok.status_code == 200 and ok.headers["access-control-allow-origin"] == "https://chat.example.com"
+    assert "x-request-id" in ok.headers["access-control-expose-headers"].lower()
+    assert "access-control-allow-credentials" not in ok.headers
+    # refusals are readable by the browser app too
+    denied = chat(client, headers={**bearer("wrong"), **origin})
+    assert (
+        denied.status_code == 401
+        and denied.headers["access-control-allow-origin"] == "https://chat.example.com"
+    )
+    # other origins get nothing, and so does everything outside /v1
+    evil = {"Origin": "https://evil.example.com"}
+    assert "access-control-allow-origin" not in chat(client, headers={**AUTH, **evil}).headers
+    bad_pre = client.options("/v1/chat/completions", headers={**preflight, **evil})
+    assert bad_pre.status_code == 400 and "access-control-allow-origin" not in bad_pre.headers
+    assert "access-control-allow-origin" not in client.get("/health", headers=origin).headers
+
+    anyone = gateway(cors_allow_origins="*")
+    assert chat(anyone, headers={**AUTH, **evil}).headers["access-control-allow-origin"] == "*"

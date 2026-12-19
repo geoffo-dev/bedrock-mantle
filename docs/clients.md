@@ -12,6 +12,8 @@ How to point common tools at the gateway. Every client needs two things: the gat
 | LibreChat | OpenAI Chat Completions | `https://<gateway>/v1` | `chat`, `models` |
 | Claude Code | Anthropic Messages | `https://<gateway>` | `messages` |
 | OpenCode | OpenAI Chat Completions | `https://<gateway>/v1` | `chat`, `models` |
+| Strands Agents | OpenAI Chat Completions or Anthropic Messages | `https://<gateway>/v1` or `https://<gateway>` | `chat` or `messages` |
+| kagent | OpenAI Chat Completions | `http://mantle-gateway.<namespace>.svc:8080/v1` | `chat` |
 
 If a named key restricts `endpoints`, include the ones in the last column or the client gets `403`.
 
@@ -21,7 +23,7 @@ Quick check that an address and key work:
 curl -s https://<gateway>/v1/models -H "Authorization: Bearer $KEY"
 ```
 
-The Open WebUI and Claude Code settings below were run against this gateway or checked against the tool's current documentation. The LibreChat and OpenCode examples follow those projects' documented config formats but were not run against this gateway; check them against the version you use.
+How far each example has been checked: the Open WebUI and Claude Code settings were run against this gateway or checked against the tool's current documentation. Strands Agents 1.70 was run against this gateway with a mock Bedrock behind it (chat on both providers, a tool call, and a refused key). The LibreChat, OpenCode and kagent examples follow those projects' config formats but were not run or checked against their documentation; check them against the version you use.
 
 ## Shared key or a key per person?
 
@@ -29,7 +31,7 @@ Chat front ends (Open WebUI, LibreChat) are servers with their own user accounts
 
 | | One application key | A key per person |
 |---|---|---|
-| Fits | Open WebUI, LibreChat | Claude Code, OpenCode, scripts; LibreChat optionally |
+| Fits | Open WebUI, LibreChat, kagent, deployed agents | Claude Code, OpenCode, scripts, agents in development; LibreChat optionally |
 | Who the gateway sees | The application; the end user only if forwarded | The person |
 | Limits apply to | The whole application | Each person |
 | Set up by | An admin, once | Each user in the portal |
@@ -57,7 +59,13 @@ On the gateway, set `AUDIT_USER_HEADER=x-openwebui-user-email`. The audit log an
 - Thinking is shown in Open WebUI's "Thinking" panel with the gateway default `REASONING_FORMAT=reasoning_content`.
 - The repository's `docker-compose.yml` starts Open WebUI already wired this way.
 
-**A key per person** is not a good fit for Open WebUI. Its per-user *Direct Connections* feature calls the API from the user's browser, and the gateway does not send the cross-origin (CORS) headers a browser requires, so those calls are refused unless your ingress adds the headers. Use the application key with user forwarding above, and keep personal keys for command-line tools and scripts.
+**A key per person.** Open WebUI's per-user *Direct Connections* feature (an admin enables it; each user then adds a connection under **Settings → Connections** with URL `https://<gateway>/v1` and their own portal key) calls the API from the user's browser. For that the gateway must be reachable from users' machines and must allow Open WebUI's address as a browser origin:
+
+```bash
+CORS_ALLOW_ORIGINS=https://chat.example.com     # on the gateway; comma-separate several
+```
+
+Without this setting the gateway sends no cross-origin headers and browsers refuse the calls. See [Browser apps](#browser-apps-cors).
 
 ## LibreChat
 
@@ -149,6 +157,102 @@ opencode
 
 - List each model you want under `models`, using names from the gateway's `/v1/models`.
 - This route goes through the gateway's Chat Completions translation, which covers streaming, tool calls, images and thinking.
+
+## Strands Agents
+
+[Strands](https://strandsagents.com) agents normally call Bedrock directly with AWS credentials. Pointing them at the gateway instead means the agent needs only a gateway key, and its use is limited, inspected and recorded like any other client.
+
+**OpenAI-compatible provider** (any model the gateway serves):
+
+```bash
+pip install 'strands-agents[openai]'
+```
+
+```python
+import os
+from strands import Agent
+from strands.models.openai import OpenAIModel
+
+model = OpenAIModel(
+    client_args={"api_key": os.environ["MANTLE_GATEWAY_KEY"], "base_url": "https://<gateway>/v1"},
+    model_id="claude-opus-5-5",
+    params={"max_tokens": 4096},
+)
+agent = Agent(model=model, tools=[...])
+agent("Summarise yesterday's incidents")
+```
+
+**Anthropic provider** (Claude only; requests pass through to Bedrock untranslated, so Anthropic-specific features behave as they do natively):
+
+```bash
+pip install 'strands-agents[anthropic]'
+```
+
+```python
+from strands.models.anthropic import AnthropicModel
+
+model = AnthropicModel(
+    client_args={"api_key": os.environ["MANTLE_GATEWAY_KEY"], "base_url": "https://<gateway>"},  # no /v1
+    model_id="claude-opus-5-5",
+    max_tokens=4096,
+)
+```
+
+- A deployed agent is an application: give it its own named key, with limits sized for it. While developing, use your personal portal key.
+- A refused key surfaces in Strands as an authentication error carrying the gateway's message; a rate limit as a `429`, which the underlying client retries.
+- For embeddings, use the OpenAI client against `https://<gateway>/v1/embeddings` with a model such as `titan-embed-v2`.
+
+## kagent
+
+[kagent](https://kagent.dev) runs agents inside Kubernetes and reads model settings from a `ModelConfig` resource. Use its OpenAI provider with the gateway's in-cluster address:
+
+```bash
+kubectl -n kagent create secret generic mantle-gateway-key --from-literal=API_KEY=<gateway key>
+```
+
+```yaml
+apiVersion: kagent.dev/v1alpha2
+kind: ModelConfig
+metadata:
+  name: mantle-claude
+  namespace: kagent
+spec:
+  provider: OpenAI
+  model: claude-opus-5-5
+  apiKeySecret: mantle-gateway-key
+  apiKeySecretKey: API_KEY
+  openAI:
+    baseUrl: http://mantle-gateway.mantle-gateway.svc:8080/v1
+---
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: cluster-helper
+  namespace: kagent
+spec:
+  type: Declarative
+  declarative:
+    modelConfig: mantle-claude
+    systemMessage: You help operate this cluster.
+```
+
+- Field names differ between kagent API versions (older releases use `v1alpha1` with `apiKeySecretRef`); `kubectl explain modelconfig.spec` shows what your install expects.
+- Create a named gateway key for kagent (or one per agent, to see each agent separately in the admin UI) and allow it the `chat` endpoint.
+- If a NetworkPolicy restricts the gateway's namespace, allow traffic from the `kagent` namespace to port 8080.
+- Agents can make many calls in a loop. Give the key a `tokens_per_day` limit and a `concurrent` limit.
+
+## Browser apps (CORS)
+
+A web page can call `/v1` directly only if the gateway allows its origin:
+
+```bash
+CORS_ALLOW_ORIGINS=https://chat.example.com,https://tools.example.com
+```
+
+- Off by default: with the variable unset the gateway sends no cross-origin headers.
+- It applies to `/v1` only. The admin UI and the portal never accept cross-origin calls.
+- `*` allows any website to call the API with a key the page already holds. Cookies are never accepted cross-origin, so this does not expose the admin UI, but prefer listing origins.
+- A key used from a browser is visible to that browser's user. Use personal keys there, never an application's shared key.
 
 ## Other clients
 

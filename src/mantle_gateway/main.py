@@ -28,7 +28,7 @@ from .config import ModelsFile, Settings, load_models_file
 from .routes import chat, embeddings, models, passthrough
 from .security import Security, SecurityFile, load_security_file
 from .security.context import request_id_var
-from .security.middleware import SecurityMiddleware
+from .security.middleware import ApiCors, SecurityMiddleware
 from .translate.common import TranslationError
 from .translate.embeddings import EmbeddingError
 from .upstream import Upstream, UpstreamError, openai_error
@@ -146,6 +146,8 @@ def create_app(
     app.state.settings = settings
     app.state.security = security
     app.add_middleware(SecurityMiddleware, security=security, max_body_bytes=settings.max_body_bytes)
+    if settings.cors_origins:
+        app.add_middleware(ApiCors, origins=settings.cors_origins)  # outermost: also covers refusals
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_: Request, exc: StarletteHTTPException):

@@ -207,7 +207,12 @@ def create_mock_app() -> FastAPI:
                     "type": "message_start",
                     "message": {
                         "id": "msg_mock",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [],
                         "model": model,
+                        "stop_reason": None,
+                        "stop_sequence": None,
                         "usage": {"input_tokens": 10, "output_tokens": 1},
                     },
                 },

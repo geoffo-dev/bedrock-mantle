@@ -96,3 +96,30 @@ class SecurityMiddleware:
                 metrics.in_flight.dec()
             request_id_var.reset(token)
             self.security.complete(ctx)
+
+
+class ApiCors:
+    """CORS for /v1 only, so a browser app on an allowed origin can call the API with a key.
+
+    /admin and /portal are never given CORS headers: they are same-origin apps using cookies.
+    Credentials (cookies) are not allowed cross-origin; API keys travel in a header.
+    """
+
+    def __init__(self, app, origins: list[str]) -> None:
+        from starlette.middleware.cors import CORSMiddleware
+
+        self.app = app
+        self.cors = CORSMiddleware(
+            app,
+            allow_origins=origins,
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["*"],
+            expose_headers=["x-request-id", "retry-after"],
+            max_age=600,
+        )
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and scope["path"].startswith("/v1"):
+            await self.cors(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)

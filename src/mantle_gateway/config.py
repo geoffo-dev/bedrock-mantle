@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_format: Literal["text", "json"] = "text"
     max_body_bytes: int = 100 * 1024 * 1024  # 0 = unlimited
+    # Browser origins allowed to call /v1 directly (comma-separated, or * for any). Empty = no CORS headers.
+    cors_allow_origins: str = ""
 
     # Optional security controls (all off by default; see README "Security controls")
     security_config: str | None = None  # security.yaml: named keys, per-key policy, limits, DLP detectors
@@ -116,6 +118,10 @@ class Settings(BaseSettings):
     @property
     def web_ui(self) -> bool:
         return self.admin_ui_enabled or self.self_service_enabled
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.cors_allow_origins.split(",") if o.strip()]
 
     @property
     def api_keys(self) -> list[str]:

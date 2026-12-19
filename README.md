@@ -2,7 +2,7 @@
 
 A small, self-hosted **OpenAI-compatible gateway for Amazon Bedrock Mantle**. Point Open WebUI (or any OpenAI client) at it to use **Claude**, **GPT-5.x / GPT-6.x**, and the open-weight models (gpt-oss, Qwen, DeepSeek, Kimi, Gemma, Grok) on Bedrock. It also handles **embeddings** for RAG. It is a drop-in replacement for the retired Bedrock Access Gateway: one container, free, with no AWS-side infrastructure.
 
-**Guides:** [Deployment](docs/deployment.md), from a single container to Redis, Keycloak sign-in and self-service keys · [Connecting clients](docs/clients.md): Open WebUI, LibreChat, Claude Code, OpenCode.
+**Guides:** [Deployment](docs/deployment.md), from a single container to Redis, Keycloak sign-in and self-service keys · [Connecting clients](docs/clients.md): Open WebUI, LibreChat, Claude Code, OpenCode, Strands Agents, kagent.
 
 ## Why it's needed
 
@@ -195,6 +195,7 @@ That adds Prometheus (`localhost:9090`), Grafana (`localhost:3001`, `admin` / `a
 |---|---|---|
 | `SECURITY_CONFIG` | – | Path to `security.yaml`. |
 | `MAX_BODY_BYTES` | `104857600` | Largest request body accepted (`0` = unlimited). |
+| `CORS_ALLOW_ORIGINS` | – | Browser origins allowed to call `/v1` directly (comma-separated, `*` = any). Unset sends no CORS headers; `/admin` and `/portal` never get them. |
 | `AUTH_FAIL_LIMIT` | `0` | Failed keys per client address per minute before `429` (`0` = off). |
 | `REDIS_URL` | – | Share rate-limit counters across replicas; store admin UI usage and managed keys. |
 | `RATE_LIMIT_FAIL_OPEN` | `true` | Redis down: per-replica limits (`true`) or `503` (`false`). |
