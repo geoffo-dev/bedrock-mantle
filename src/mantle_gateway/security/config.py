@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -49,6 +50,10 @@ class KeyEntry(PolicyFields):
     id: str
     key_sha256: str
     disabled: bool = False
+    owner: str | None = None  # who the key was issued to
+    note: str | None = None
+    expires_at: datetime | None = None  # refused after this time (ISO 8601; UTC if no offset)
+    created_at: datetime | None = None
 
     @field_validator("key_sha256")
     @classmethod

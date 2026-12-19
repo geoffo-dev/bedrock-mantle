@@ -83,6 +83,21 @@ class Settings(BaseSettings):
     inspect_scope: Literal["last_user", "all"] = "last_user"
     inspect_output: bool = False  # also inspect model output (streams: detect-only)
 
+    # Optional admin UI at /admin (README "Admin UI"): usage per key, key management, OIDC login
+    admin_ui_enabled: bool = False
+    admin_base_url: str = ""  # public URL of the gateway, e.g. https://gateway.example.com
+    oidc_issuer: str = ""  # e.g. https://keycloak.example.com/realms/main
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_scopes: str = "openid profile email"
+    oidc_admin_claim: str = "realm_access.roles"  # dotted path to a claim holding roles / groups
+    oidc_admin_value: str = "mantle-admin"  # the role / group that makes someone an admin
+    admin_session_secret: str = ""  # signs the session cookie; at least 32 characters
+    admin_session_hours: float = 8
+    usage_retention_days: int = 30
+    ui_events_max: int = 10000  # recent events kept for the activity view
+    key_refresh_seconds: float = 15  # how often replicas pick up key changes made in the UI
+
     @property
     def api_keys(self) -> list[str]:
         return [k.strip() for k in self.api_key.split(",") if k.strip()]

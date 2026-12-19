@@ -5,6 +5,8 @@ Run with:  uvicorn --factory mantle_gateway.main:create_app --host 0.0.0.0 --por
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hmac
 import json
 import logging
@@ -17,6 +19,8 @@ from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
+from .admin.api import build_router as build_admin_router
+from .admin.oidc import Oidc, check_settings
 from .auth import CredentialsError, TokenProvider
 from .catalog import Catalog
 from .config import ModelsFile, Settings, load_models_file
@@ -62,6 +66,8 @@ def create_app(
     models_file: ModelsFile | None = None,
     security_file: SecurityFile | None = None,
     limiter=None,
+    redis=None,
+    oidc_client: httpx.AsyncClient | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     logging.basicConfig(
@@ -74,8 +80,13 @@ def create_app(
         logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per upstream call is noise
     models_file = models_file if models_file is not None else load_models_file(settings)
     security = Security(
-        settings, security_file if security_file is not None else load_security_file(settings), limiter
+        settings,
+        security_file if security_file is not None else load_security_file(settings),
+        limiter,
+        redis,
     )
+    if settings.admin_ui_enabled:
+        check_settings(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -88,6 +99,13 @@ def create_app(
         upstream = Upstream(settings, client, tokens)
         app.state.upstream = upstream
         security.attach_upstream(upstream)
+        if settings.admin_ui_enabled:
+            # A separate client: sign-in must not go through a test/mock transport's Bedrock auth, and
+            # redirects from the identity provider are never followed.
+            app.state.oidc = Oidc(settings, oidc_client or client)
+        if security.keys:
+            await security.keys.refresh()
+        background = asyncio.create_task(security.background()) if security.keys or security.usage else None
         app.state.catalog = Catalog(settings, models_file, upstream)
         if not settings.api_keys and not settings.allow_no_auth:
             log.warning("API_KEY is not set: every /v1 request will be rejected until it is configured")
@@ -100,7 +118,7 @@ def create_app(
             app.state.catalog.discovery_enabled,
         )
         log.info(
-            "Security controls: named-keys=%s limits=%s(%s) dlp=%s guardrail=%s audit=%s metrics=%s",
+            "Security controls: named-keys=%s limits=%s(%s) dlp=%s guardrail=%s audit=%s metrics=%s ui=%s",
             len(security.identity.named),
             security.identity.any_limits,
             type(security.limiter).__name__,
@@ -108,10 +126,15 @@ def create_app(
             security.guardrail is not None,
             "content" if security.capture else security.audit is not None,
             security.metrics is not None,
+            settings.admin_ui_enabled,
         )
         try:
             yield
         finally:
+            if background:
+                background.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await background
             await security.aclose()
             await client.aclose()
 
@@ -172,4 +195,6 @@ def create_app(
 
     for router in (models.router, chat.router, embeddings.router, passthrough.router):
         app.include_router(router)
+    if settings.admin_ui_enabled:
+        app.include_router(build_admin_router(settings, security))
     return app

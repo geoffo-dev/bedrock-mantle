@@ -517,6 +517,11 @@ def test_metrics_endpoint(gateway):
     assert (
         f'mantle_gateway_tokens_total{{direction="input",model="{CLAUDE}",principal="default"}} 12.0' in text
     )
+    assert 'mantle_gateway_principal_requests_total{outcome="ok",principal="default"} 1.0' in text
+    assert (
+        'mantle_gateway_principal_requests_total{outcome="inspection_blocked",principal="default"} 1.0'
+        in text
+    )
     assert 'mantle_gateway_security_events_total{event="inspection_blocked"} 1.0' in text
     assert 'mantle_gateway_security_events_total{event="auth_failure"} 1.0' in text
     assert 'detector="aws_access_key"' in text

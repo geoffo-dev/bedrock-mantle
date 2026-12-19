@@ -16,6 +16,9 @@ class Metrics:
         self.requests = Counter(
             f"{ns}_requests", "Requests handled", ["endpoint", "model", "status", "outcome"], registry=reg
         )
+        self.principal_requests = Counter(
+            f"{ns}_principal_requests", "Requests per API key", ["principal", "outcome"], registry=reg
+        )
         self.duration = Histogram(
             f"{ns}_request_duration_seconds",
             "Time until the response (or stream) finished",
@@ -57,6 +60,8 @@ class Metrics:
         else:
             outcome = "ok"
         self.requests.labels(endpoint, model, str(ctx.status), outcome).inc()
+        if ctx.principal:
+            self.principal_requests.labels(ctx.principal.id, outcome).inc()
         self.duration.labels(endpoint, "true" if ctx.stream else "false").observe(duration)
         if ctx.event:
             self.security_events.labels(ctx.event).inc()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -17,20 +18,24 @@ from .identity import IdentityStore
 from .inspect.dlp import Dlp
 from .inspect.guardrails import Guardrail, GuardrailUnavailable
 from .inspect.text import Ref, request_refs, response_refs
+from .keystore import KeyStore
 from .limits import (
     ConcurrencyGate,
     FailureThrottle,
     LimiterUnavailable,
     MemoryLimiter,
-    redis_limiter_from_url,
+    RedisLimiter,
+    redis_from_url,
     spawn,
 )
 from .metrics import Metrics
+from .usage_store import MemoryUsageStore, RedisUsageStore
 
 log = logging.getLogger(__name__)
 
 _THREAD_SCAN_CHARS = 200_000  # scan bigger inputs off the event loop
 BLOCK_STATUS = 400
+FLUSH_SECONDS = 5.0
 
 
 def extract_client_key(request: Request) -> str | None:
@@ -47,7 +52,7 @@ def deny(ctx: RequestContext, status: int, event: str, message: str, retry_after
 
 
 class Security:
-    def __init__(self, settings: Settings, sec: SecurityFile, limiter=None) -> None:
+    def __init__(self, settings: Settings, sec: SecurityFile, limiter=None, redis=None) -> None:
         self.settings = settings
         self.identity = IdentityStore(settings, sec)
         self.metrics = Metrics() if settings.metrics_enabled else None
@@ -60,16 +65,30 @@ class Security:
         self.guardrail: Guardrail | None = None
         self.gate = ConcurrencyGate()
         self.throttle = FailureThrottle(settings.auth_fail_limit)
+        # One Redis client, shared by the limiter, the UI-managed keys and the usage store.
+        self.redis = (
+            redis
+            if redis is not None
+            else (redis_from_url(settings.redis_url) if settings.redis_url else None)
+        )
         if limiter is not None:
             self.limiter = limiter
-        elif settings.redis_url and self.identity.any_limits:
-            self.limiter = redis_limiter_from_url(
-                settings.redis_url,
+        elif self.redis is not None:
+            self.limiter = RedisLimiter(
+                self.redis,
                 settings.rate_limit_fail_open,
                 self.metrics.limiter_errors.inc if self.metrics else None,
             )
         else:
             self.limiter = MemoryLimiter()
+        self.keys = KeyStore(self.redis, self.identity) if self.redis is not None else None
+        self.usage = None
+        if settings.admin_ui_enabled:
+            self.usage = (
+                RedisUsageStore(self.redis, settings.usage_retention_days, settings.ui_events_max)
+                if self.redis is not None
+                else MemoryUsageStore(settings.usage_retention_days, settings.ui_events_max)
+            )
         self.capture = bool(self.audit and settings.audit_log_content)
         self._tasks: set = set()
 
@@ -85,7 +104,7 @@ class Security:
     @property
     def metering(self) -> bool:
         """Whether anything consumes token counts (so streams need to report usage)."""
-        return bool(self.audit or self.metrics or self.identity.any_limits)
+        return bool(self.audit or self.metrics or self.usage or self.identity.any_limits)
 
     @property
     def want_output_text(self) -> bool:
@@ -265,12 +284,49 @@ class Security:
                 spawn(self.limiter.debit(principal.id, limits, tokens), self._tasks)
         if self.metrics:
             self.metrics.observe(ctx, duration)
-        if self.audit and ctx.path.startswith("/v1/"):
-            self.audit.emit(build_event(ctx, duration, self.capture))
+        if (self.audit or self.usage) and ctx.path.startswith("/v1/"):
+            event = build_event(ctx, duration, self.capture)
+            if self.audit:
+                self.audit.emit(event)
+            if self.usage:
+                self.usage.record(event)
+
+    def admin_event(self, ctx: RequestContext, name: str, admin: str | None, **fields: Any) -> None:
+        """Record something an admin did (or was refused) in the audit log and the activity view."""
+        event = {
+            "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
+            "event": name,
+            "request_id": ctx.request_id,
+            "admin": admin,
+            "client_ip": ctx.client_ip,
+            "method": ctx.method,
+            "path": ctx.path,
+            **fields,
+        }
+        if self.audit:
+            self.audit.emit(event)
+        if self.usage:
+            self.usage.record(event)
+
+    async def background(self) -> None:
+        """Periodic work: flush usage to its store and pick up key changes made on other replicas."""
+        refresh_every = max(1.0, self.settings.key_refresh_seconds)
+        next_refresh = 0.0
+        while True:
+            if self.keys and time.monotonic() >= next_refresh:
+                next_refresh = time.monotonic() + refresh_every
+                await self.keys.refresh()
+            if self.usage:
+                await self.usage.flush()
+            await asyncio.sleep(min(FLUSH_SECONDS, refresh_every))
 
     async def aclose(self) -> None:
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
         await self.limiter.aclose()
+        if self.usage:
+            await self.usage.flush()
+        if self.redis is not None:
+            await self.redis.aclose()
         if self.audit:
             self.audit.close()

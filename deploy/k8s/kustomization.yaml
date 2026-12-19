@@ -29,6 +29,11 @@ configMapGenerator:
       # - GUARDRAIL_ID=<guardrail id>
       # - REDIS_URL=redis://redis.mantle-gateway.svc:6379/0
       # - FORWARDED_ALLOW_IPS=<ingress pod CIDR>
+      # Admin UI (README "Admin UI"); put OIDC_CLIENT_SECRET and ADMIN_SESSION_SECRET in the Secret.
+      # - ADMIN_UI_ENABLED=true
+      # - ADMIN_BASE_URL=https://gateway-admin.example.com
+      # - OIDC_ISSUER=https://keycloak.example.com/realms/<realm>
+      # - OIDC_CLIENT_ID=mantle-admin-ui
 images:
   - name: ghcr.io/geoffo-dev/bedrock-mantle
     newTag: latest   # pin a release tag or digest in production

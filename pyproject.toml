@@ -15,6 +15,7 @@ dependencies = [
     "aws-bedrock-token-generator>=1.1.0",
     "botocore>=1.35",
     "prometheus-client>=0.20",
+    "pyjwt[crypto]>=2.8",
 ]
 
 [project.optional-dependencies]

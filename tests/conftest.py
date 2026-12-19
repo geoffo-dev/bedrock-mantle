@@ -44,6 +44,7 @@ def gateway(mock):
         minter=None,
         security: dict | None = None,
         limiter=None,
+        redis=None,
         **settings_overrides,
     ) -> TestClient:
         app = create_app(
@@ -53,6 +54,7 @@ def gateway(mock):
             models_file=ModelsFile.model_validate(models or {}),
             security_file=SecurityFile.model_validate(security or {}),
             limiter=limiter,
+            redis=redis,
         )
         return stack.enter_context(TestClient(app))
 

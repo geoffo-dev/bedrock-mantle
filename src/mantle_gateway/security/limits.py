@@ -163,18 +163,17 @@ class RedisLimiter:
             await self._fallback.debit(pid, limits, tokens)
 
     async def aclose(self) -> None:
-        await self._redis.aclose()
+        return None  # the client is shared and closed by its owner
 
 
-def redis_limiter_from_url(url: str, fail_open: bool, on_error=None) -> RedisLimiter:
+def redis_from_url(url: str):
     try:
         from redis.asyncio import Redis
     except ImportError as exc:  # pragma: no cover - the image ships with the redis extra
         raise RuntimeError(
             "REDIS_URL is set but the 'redis' package is missing (install the redis extra)"
         ) from exc
-    client = Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5, decode_responses=True)
-    return RedisLimiter(client, fail_open, on_error)
+    return Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5, decode_responses=True)
 
 
 class ConcurrencyGate:

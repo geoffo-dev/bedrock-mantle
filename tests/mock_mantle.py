@@ -8,6 +8,8 @@ It emulates:
   POST /model/{model_id}/invoke                                     (Titan / Cohere embeddings, Claude)
   POST /model/{model_id}/invoke-with-response-stream                (Claude, AWS event stream)
 
+It also hosts a fake OpenID Connect provider at /realms/test (see tests/mock_oidc.py) for the admin UI.
+
 Every request is recorded in app.state.calls so tests can assert on what the gateway sent.
 Run standalone:  uvicorn tests.mock_mantle:app --port 9000
 """
@@ -22,6 +24,8 @@ import zlib
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+
+from tests.mock_oidc import REALM, add_oidc_routes
 
 MODELS = [
     "openai.gpt-oss-120b",
@@ -64,6 +68,8 @@ def create_mock_app() -> FastAPI:
 
     @app.middleware("http")
     async def record_and_auth(request: Request, call_next):
+        if request.url.path.startswith(REALM):  # the fake identity provider, not Bedrock
+            return await call_next(request)
         body = await request.body()
         try:
             parsed = json.loads(body) if body else None
@@ -447,6 +453,7 @@ def create_mock_app() -> FastAPI:
         frames = (_frame(json.loads(s.split("data: ", 1)[1])) for s in sse)
         return StreamingResponse(frames, media_type="application/vnd.amazon.eventstream")
 
+    add_oidc_routes(app)
     return app
 
 

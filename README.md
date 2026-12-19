@@ -121,7 +121,8 @@ The gateway sits between every client and Bedrock, so it can also enforce and re
 | Rate limits and quotas | `limits:` in `security.yaml` | Requests/min, tokens/min, tokens/day and concurrent requests per key. Returns `429` with `retry-after`. |
 | Content inspection | `DLP_ENABLED`, `GUARDRAIL_ID` | Scans prompts before they reach a model: built-in secret/card patterns and/or a Bedrock guardrail. Blocks, redacts or just records. |
 | Audit log | `AUDIT_LOG` | One JSON line per `/v1` request on stdout: who, which model, tokens, latency, outcome, findings. |
-| Metrics | `METRICS_ENABLED` | Prometheus `/metrics`. |
+| Metrics | `METRICS_ENABLED` | Prometheus `/metrics`, with ready-made alerts and a Grafana dashboard. |
+| Admin UI | `ADMIN_UI_ENABLED` | Web dashboard of usage per key, and key management, behind OIDC (Keycloak) login. |
 
 Always on: a request ID on every response (`x-request-id`, taken from the request when it sends one), a request body limit (`MAX_BODY_BYTES`), and the model allow-list on every route including `/v1/messages` and `/v1/responses`.
 
@@ -168,7 +169,22 @@ Counters live in memory, so by default each replica enforces the limit separatel
 
 ### Metrics
 
-`METRICS_ENABLED=true` serves `/metrics` (set `METRICS_TOKEN` to require `Authorization: Bearer`). Series: `mantle_gateway_requests_total{endpoint,model,status,outcome}`, `…_request_duration_seconds`, `…_tokens_total{principal,model,direction}`, `…_in_flight_requests`, `…_security_events_total{event}`, `…_inspection_findings_total`, `…_limiter_errors_total`, `…_audit_events_dropped_total`.
+`METRICS_ENABLED=true` serves `/metrics` (set `METRICS_TOKEN` to require `Authorization: Bearer`). Series: `mantle_gateway_requests_total{endpoint,model,status,outcome}`, `…_principal_requests_total{principal,outcome}`, `…_request_duration_seconds{endpoint,stream}`, `…_tokens_total{principal,model,direction}`, `…_in_flight_requests`, `…_security_events_total{event}`, `…_inspection_findings_total`, `…_limiter_errors_total`, `…_audit_events_dropped_total`. Each replica reports its own counts; Prometheus adds them up.
+
+#### Prometheus and Grafana
+
+[`deploy/monitoring`](deploy/monitoring) holds a scrape config, alert rules and a Grafana dashboard. To try them locally with the gateway:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d        # or docker-compose.mock.yml
+```
+
+That adds Prometheus (`localhost:9090`), Grafana (`localhost:3001`, `admin` / `admin`, dashboard **Mantle Gateway**) and Redis, and turns on `METRICS_ENABLED`, `AUDIT_LOG` and `REDIS_URL` for the gateway.
+
+- **Dashboard** ([`mantle-gateway.json`](deploy/monitoring/grafana/dashboards/mantle-gateway.json)): traffic and latency, tokens and requests per API key and per model, security events, refusals per key, inspection findings, and the health of the controls. Filter by API key and model. To use it in an existing Grafana, import the JSON and pick your Prometheus data source.
+- **Alerts** ([`alerts.yml`](deploy/monitoring/alerts.yml)): gateway down, 5xx rate, slow responses, bursts of failed keys, blocked content, policy denials, a key held at its rate limit, heavy token use by one key, dropped audit events, Redis errors. The thresholds are starting points. Routing them (Alertmanager, Grafana alerting) is left to your setup.
+- **Kubernetes with the Prometheus Operator**: `kubectl apply -n mantle-gateway -f deploy/k8s/monitoring/` adds a `ServiceMonitor` and the same alerts as a `PrometheusRule`. Without the operator, use the scrape annotations in `deploy/k8s/deployment.yaml`.
+- Per-key series use the key `id` as a label, so the number of series grows with the number of keys. End users are not a label; see them in the admin UI or the audit log.
 
 ### Settings
 
@@ -177,7 +193,7 @@ Counters live in memory, so by default each replica enforces the limit separatel
 | `SECURITY_CONFIG` | – | Path to `security.yaml`. |
 | `MAX_BODY_BYTES` | `104857600` | Largest request body accepted (`0` = unlimited). |
 | `AUTH_FAIL_LIMIT` | `0` | Failed keys per client address per minute before `429` (`0` = off). |
-| `REDIS_URL` | – | Share rate-limit counters across replicas. |
+| `REDIS_URL` | – | Share rate-limit counters across replicas; store admin UI usage and managed keys. |
 | `RATE_LIMIT_FAIL_OPEN` | `true` | Redis down: per-replica limits (`true`) or `503` (`false`). |
 | `DLP_ENABLED` | `false` | Built-in pattern scanning. |
 | `GUARDRAIL_ID` / `GUARDRAIL_VERSION` | – / `DRAFT` | Bedrock guardrail to apply. |
@@ -215,6 +231,57 @@ Counters live in memory, so by default each replica enforces the limit separatel
 
 **Everything else** is forwarded to Mantle's Chat Completions as-is, with the model ID resolved. The response stream is relayed byte-for-byte.
 
+### Admin UI
+
+`ADMIN_UI_ENABLED=true` serves a dashboard at `/admin` showing who is doing what, per API key. Only people who sign in through your identity provider **and** hold the admin role get in.
+
+![Overview](docs/img/admin-overview.png)
+
+| View | Shows |
+|---|---|
+| Overview | Requests and tokens over time, top keys and models, security events (blocked, denied, rate limited, failed keys), errors. 24 hours, 7 days or 30 days. |
+| Keys | Every key with owner, status, limits, last use and usage. Create, edit, disable, rotate and delete keys ([screenshot](docs/img/admin-keys.png), [edit form](docs/img/admin-edit-key.png)). |
+| Key detail | One key's usage by model and by end user (with `AUDIT_USER_HEADER`), and its recent requests ([screenshot](docs/img/admin-key-detail.png)). |
+| Activity | Recent requests and admin actions, filtered by key, event, model or end user ([screenshot](docs/img/admin-activity.png)). |
+
+**Data.** With `REDIS_URL` set, usage is shared by all replicas: hourly totals kept for `USAGE_RETENTION_DAYS`, plus the last `UI_EVENTS_MAX` events. Each replica batches its writes every 5 seconds, so Redis load does not grow with traffic (a replica that dies loses up to 5 seconds of statistics). Prompts and responses are never stored there. Without Redis the dashboard shows only the replica that served the page, since its last restart, and keys cannot be managed.
+
+**Keys.** Keys created in the UI live in Redis as SHA-256 hashes; the key itself is shown once. They take the same policy fields as `security.yaml`, plus an owner, a note and an expiry date. Changes reach other replicas within `KEY_REFRESH_SECONDS`. Keys from `security.yaml` and `API_KEY` are listed read-only. Managed keys are loaded whenever `REDIS_URL` is set, even if the UI is later turned off; delete them first if you want them gone.
+
+**Sign-in.** OpenID Connect authorization-code flow with PKCE. The ID token's signature, issuer, audience, expiry and nonce are checked against the provider's keys. The user is an admin when the claim at `OIDC_ADMIN_CLAIM` (a dotted path) contains `OIDC_ADMIN_VALUE`; the claim is looked for in the ID token, then the access token, then userinfo. The session is a signed, `HttpOnly` cookie limited to `/admin` and lasting `ADMIN_SESSION_HOURS`; it cannot be revoked earlier except by changing `ADMIN_SESSION_SECRET`, which signs everyone out. API keys never open `/admin`, and an admin session never opens `/v1`. Sign-ins, refusals and every key change are written to the audit log (`admin_login`, `admin_denied`, `admin_action`).
+
+Keycloak setup:
+
+1. Create a client (for example `mantle-admin-ui`): OpenID Connect, *Client authentication* on, *Standard flow* only.
+2. Valid redirect URI: `<ADMIN_BASE_URL>/admin/callback`. Valid post-logout redirect URI: `<ADMIN_BASE_URL>/admin`.
+3. Create a realm role `mantle-admin` and assign it to the admins (or to a group they are in).
+4. Configure the gateway:
+
+```bash
+ADMIN_UI_ENABLED=true
+ADMIN_BASE_URL=https://gateway-admin.example.com      # the URL admins use; https makes the cookies Secure
+OIDC_ISSUER=https://keycloak.example.com/realms/<realm>
+OIDC_CLIENT_ID=mantle-admin-ui
+OIDC_CLIENT_SECRET=<client secret>
+ADMIN_SESSION_SECRET=<openssl rand -hex 32>           # the same on every replica
+REDIS_URL=redis://redis:6379/0
+```
+
+The gateway refuses to start if the UI is enabled with any of these (other than `REDIS_URL`) missing. For other providers set the claim to match: for example `OIDC_ADMIN_CLAIM=groups` with a group name or ID (Entra ID, Okta), or `resource_access.<client>.roles` for a Keycloak client role.
+
+`/admin` is served on the same port as the API. Route it only on an internal or VPN-only ingress host, and keep it off the public one.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ADMIN_UI_ENABLED` | `false` | Serve `/admin`. |
+| `ADMIN_BASE_URL` | – | External URL of the gateway as admins reach it. |
+| `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | – | Identity provider and client. |
+| `OIDC_SCOPES` | `openid profile email` | Scopes requested at sign-in. |
+| `OIDC_ADMIN_CLAIM` / `OIDC_ADMIN_VALUE` | `realm_access.roles` / `mantle-admin` | Claim that must contain the value. |
+| `ADMIN_SESSION_SECRET` / `ADMIN_SESSION_HOURS` | – / `8` | Cookie signing secret and session length. |
+| `USAGE_RETENTION_DAYS` / `UI_EVENTS_MAX` | `30` / `10000` | History kept in Redis. |
+| `KEY_REFRESH_SECONDS` | `15` | How often replicas pick up key changes. |
+
 Upstream errors come back with their HTTP status in OpenAI's error shape (`{"error": {"message", "type", "code"}}`).
 
 ## Kubernetes
@@ -233,6 +300,8 @@ kubectl apply -k deploy/k8s
   - ClusterIP Service on port 8080.
   - ConfigMaps generated from `deploy/k8s/models.yaml` and a few env vars.
 - Set `AWS_REGION` and the image tag in `kustomization.yaml`.
+- For the admin UI, add `OIDC_CLIENT_SECRET` and `ADMIN_SESSION_SECRET` to the Secret and the other settings to `kustomization.yaml`. Redis is not included; point `REDIS_URL` at one you run.
+- [`deploy/k8s/monitoring`](deploy/k8s/monitoring) has a `ServiceMonitor` and `PrometheusRule` for the Prometheus Operator (applied separately).
 - Point an in-cluster Open WebUI at `http://mantle-gateway.mantle-gateway.svc:8080/v1` with the same `API_KEY`.
 
 The gateway is stateless, so scale replicas freely (with rate limits, set `REDIS_URL` if they must be exact across replicas). Streams are long-lived HTTP responses. If you put an Ingress in front, raise its read timeout and disable response buffering.

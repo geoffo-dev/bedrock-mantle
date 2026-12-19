@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mantle Gateway admin</title>
+<link rel="stylesheet" href="/admin/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Mantle Gateway <span class="muted">admin</span></div>
+  <nav id="nav" aria-label="Sections">
+    <a href="#/overview">Overview</a>
+    <a href="#/keys">Keys</a>
+    <a href="#/activity">Activity</a>
+  </nav>
+  <div class="who"><span id="who"></span><button id="signout" class="ghost" type="button">Sign out</button></div>
+</header>
+<div id="banner" class="banner" hidden></div>
+<main id="view" class="viz-root" aria-live="polite"></main>
+<div id="tooltip" class="tooltip" role="status" hidden></div>
+<dialog id="dialog"></dialog>
+<script src="/admin/static/app.js" defer></script>
+</body>
+</html>
