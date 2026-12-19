@@ -54,6 +54,8 @@ class KeyEntry(PolicyFields):
     note: str | None = None
     expires_at: datetime | None = None  # refused after this time (ISO 8601; UTC if no offset)
     created_at: datetime | None = None
+    tier: str | None = None  # take limits and policy from this tier (see `tiers`)
+    user: str | None = None  # identity-provider subject of the person who self-issued the key
 
     @field_validator("key_sha256")
     @classmethod
@@ -62,6 +64,13 @@ class KeyEntry(PolicyFields):
         if not re.fullmatch(r"[0-9a-f]{64}", v):
             raise ValueError("key_sha256 must be the 64-character hex SHA-256 of the key")
         return v
+
+
+class Tier(PolicyFields):
+    """A named allowance. Self-service keys get the first tier whose `groups` match their owner."""
+
+    name: str
+    groups: list[str] = Field(default_factory=list)  # values of OIDC_USER_CLAIM; empty = everyone
 
 
 class CustomPattern(_Strict):
@@ -78,6 +87,7 @@ class DlpConfig(_Strict):
 class SecurityFile(_Strict):
     defaults: PolicyFields = Field(default_factory=PolicyFields)
     keys: list[KeyEntry] = Field(default_factory=list)
+    tiers: list[Tier] = Field(default_factory=list)
     dlp: DlpConfig = Field(default_factory=DlpConfig)
 
 

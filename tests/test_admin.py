@@ -340,6 +340,8 @@ def test_key_lifecycle(gateway, mock, server):
         "note": None,
         "expires_at": None,
         "created_at": 0,
+        "tier": None,
+        "user": None,
         "models": ["anthropic.*"],
         "endpoints": None,
         "max_tokens": None,

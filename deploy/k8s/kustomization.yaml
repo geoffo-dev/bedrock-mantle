@@ -34,6 +34,8 @@ configMapGenerator:
       # - ADMIN_BASE_URL=https://gateway-admin.example.com
       # - OIDC_ISSUER=https://keycloak.example.com/realms/<realm>
       # - OIDC_CLIENT_ID=mantle-admin-ui
+      # - SELF_SERVICE_ENABLED=true   # key portal at /portal (README "Self-service keys")
+      # - PORTAL_BASE_URL=https://gateway.example.com
 images:
   - name: ghcr.io/geoffo-dev/bedrock-mantle
     newTag: latest   # pin a release tag or digest in production

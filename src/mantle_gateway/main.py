@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import __version__
 from .admin.api import build_router as build_admin_router
 from .admin.oidc import Oidc, check_settings
+from .admin.portal import build_router as build_portal_router
 from .auth import CredentialsError, TokenProvider
 from .catalog import Catalog
 from .config import ModelsFile, Settings, load_models_file
@@ -85,7 +86,7 @@ def create_app(
         limiter,
         redis,
     )
-    if settings.admin_ui_enabled:
+    if settings.web_ui:
         check_settings(settings)
 
     @asynccontextmanager
@@ -99,7 +100,7 @@ def create_app(
         upstream = Upstream(settings, client, tokens)
         app.state.upstream = upstream
         security.attach_upstream(upstream)
-        if settings.admin_ui_enabled:
+        if settings.web_ui:
             # A separate client: sign-in must not go through a test/mock transport's Bedrock auth, and
             # redirects from the identity provider are never followed.
             app.state.oidc = Oidc(settings, oidc_client or client)
@@ -118,7 +119,7 @@ def create_app(
             app.state.catalog.discovery_enabled,
         )
         log.info(
-            "Security controls: named-keys=%s limits=%s(%s) dlp=%s guardrail=%s audit=%s metrics=%s ui=%s",
+            "Security controls: named-keys=%s limits=%s(%s) dlp=%s guardrail=%s audit=%s metrics=%s ui=%s/%s",
             len(security.identity.named),
             security.identity.any_limits,
             type(security.limiter).__name__,
@@ -127,6 +128,7 @@ def create_app(
             "content" if security.capture else security.audit is not None,
             security.metrics is not None,
             settings.admin_ui_enabled,
+            settings.self_service_enabled,
         )
         try:
             yield
@@ -197,4 +199,6 @@ def create_app(
         app.include_router(router)
     if settings.admin_ui_enabled:
         app.include_router(build_admin_router(settings, security))
+    if settings.self_service_enabled:
+        app.include_router(build_portal_router(settings, security))
     return app

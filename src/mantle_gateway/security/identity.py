@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import UTC
 
 from ..config import Settings
-from .config import KeyEntry, Limits, PolicyFields, SecurityFile
+from .config import KeyEntry, Limits, PolicyFields, SecurityFile, Tier
+
+log = logging.getLogger(__name__)
 
 
 def hash_key(key: str) -> str:
@@ -37,6 +40,27 @@ class Policy:
 class Principal:
     id: str
     policy: Policy = field(default_factory=Policy)
+    bucket: str = ""  # shared by all of one person's self-service keys
+
+    @property
+    def limit_key(self) -> str:
+        """What rate limits are counted against: the person for self-service keys, else the key."""
+        return self.bucket or self.id
+
+
+def user_bucket(user: str) -> str:
+    return "u:" + hashlib.sha256(user.encode()).hexdigest()[:24]
+
+
+def inherit(own: PolicyFields, base: PolicyFields) -> PolicyFields:
+    """`own` with every unset field taken from `base`."""
+    return PolicyFields(
+        models=own.models if own.models is not None else base.models,
+        endpoints=own.endpoints if own.endpoints is not None else base.endpoints,
+        max_tokens=own.max_tokens if own.max_tokens is not None else base.max_tokens,
+        limits=own.limits.merged(base.limits),
+        inspect=own.inspect if own.inspect is not None else base.inspect,
+    )
 
 
 def _policy(own: PolicyFields, defaults: PolicyFields) -> Policy:
@@ -70,6 +94,12 @@ class IdentityStore:
 
     def __init__(self, settings: Settings, sec: SecurityFile) -> None:
         self._defaults = sec.defaults
+        self.tiers: dict[str, Tier] = {}
+        for tier in sec.tiers:
+            if tier.name in self.tiers:
+                raise ValueError(f"Duplicate tier {tier.name!r} in security config")
+            self.tiers[tier.name] = tier
+        self.blocked_users: dict[str, dict] = {}
         default = _policy(PolicyFields(), sec.defaults)
         self._file: dict[str, tuple[Principal, float | None]] = {
             hash_key(k): (Principal("default", default), None) for k in settings.api_keys
@@ -79,12 +109,11 @@ class IdentityStore:
         for entry in sec.keys:
             if entry.id in self.file_entries or entry.id in self.RESERVED:
                 raise ValueError(f"Duplicate or reserved key id {entry.id!r} in security config")
+            if entry.tier is not None and entry.tier not in self.tiers:
+                raise ValueError(f"Key {entry.id!r} refers to unknown tier {entry.tier!r}")
             self.file_entries[entry.id] = entry
             if not entry.disabled:
-                self._file[entry.key_sha256] = (
-                    Principal(entry.id, _policy(entry, sec.defaults)),
-                    _expiry(entry),
-                )
+                self._file[entry.key_sha256] = (self._principal(entry), _expiry(entry))
         self.anonymous = Principal("anonymous", default)
         self.managed_entries: dict[str, KeyEntry] = {}
         self._managed: dict[str, tuple[Principal, float | None]] = {}
@@ -94,19 +123,46 @@ class IdentityStore:
         principals = [p for p, _ in (*self._file.values(), *self._managed.values())]
         self.any_limits = any(p.policy.limits.any for p in [*principals, self.anonymous])
 
+    def base_policy(self, tier: str | None) -> PolicyFields:
+        """The policy a key starts from: its tier over the defaults, or just the defaults."""
+        return inherit(self.tiers[tier], self._defaults) if tier is not None else self._defaults
+
+    def _principal(self, entry: KeyEntry) -> Principal:
+        policy = _policy(entry, self.base_policy(entry.tier))
+        return Principal(entry.id, policy, user_bucket(entry.user) if entry.user else "")
+
+    def tier_for(self, values: set[str]) -> str | None:
+        """The first tier open to someone holding these roles / groups."""
+        for tier in self.tiers.values():
+            if not tier.groups or values.intersection(tier.groups):
+                return tier.name
+        return None
+
+    def keys_of(self, user: str) -> list[KeyEntry]:
+        return [e for e in self.managed_entries.values() if e.user == user]
+
     @property
     def named(self) -> list[str]:
         return [*self.file_entries, *self.managed_entries]
 
-    def set_managed(self, entries: list[KeyEntry]) -> None:
-        """Replace the UI-managed keys. An id that collides with a file key is ignored (the file wins)."""
+    def set_managed(self, entries: list[KeyEntry], blocked: dict[str, dict] | None = None) -> None:
+        """Replace the UI-managed keys. An id that collides with a file key is ignored (the file wins).
+
+        Keys of a blocked person, and keys whose tier no longer exists, are kept in the list but refused.
+        """
+        blocked = blocked or {}
         usable = {e.id: e for e in entries if e.id not in self.file_entries and e.id not in self.RESERVED}
-        managed = {
-            e.key_sha256: (Principal(e.id, _policy(e, self._defaults)), _expiry(e))
-            for e in usable.values()
-            if not e.disabled and e.key_sha256 not in self._file
-        }
-        self.managed_entries, self._managed = usable, managed
+        managed = {}
+        for e in usable.values():
+            if e.disabled or e.key_sha256 in self._file or (e.user and e.user in blocked):
+                continue
+            if e.tier is not None and e.tier not in self.tiers:
+                log.warning(
+                    "Key %r refers to unknown tier %r and is refused until that is fixed", e.id, e.tier
+                )
+                continue
+            managed[e.key_sha256] = (self._principal(e), _expiry(e))
+        self.managed_entries, self._managed, self.blocked_users = usable, managed, dict(blocked)
         self._refresh_flags()
 
     def __bool__(self) -> bool:

@@ -123,6 +123,7 @@ The gateway sits between every client and Bedrock, so it can also enforce and re
 | Audit log | `AUDIT_LOG` | One JSON line per `/v1` request on stdout: who, which model, tokens, latency, outcome, findings. |
 | Metrics | `METRICS_ENABLED` | Prometheus `/metrics`, with ready-made alerts and a Grafana dashboard. |
 | Admin UI | `ADMIN_UI_ENABLED` | Web dashboard of usage per key, and key management, behind OIDC (Keycloak) login. |
+| Self-service keys | `SELF_SERVICE_ENABLED` | Portal where signed-in users issue their own keys, with limits per person set by tier. |
 
 Always on: a request ID on every response (`x-request-id`, taken from the request when it sends one), a request body limit (`MAX_BODY_BYTES`), and the model allow-list on every route including `/v1/messages` and `/v1/responses`.
 
@@ -248,7 +249,7 @@ That adds Prometheus (`localhost:9090`), Grafana (`localhost:3001`, `admin` / `a
 
 **Keys.** Keys created in the UI live in Redis as SHA-256 hashes; the key itself is shown once. They take the same policy fields as `security.yaml`, plus an owner, a note and an expiry date. Changes reach other replicas within `KEY_REFRESH_SECONDS`. Keys from `security.yaml` and `API_KEY` are listed read-only. Managed keys are loaded whenever `REDIS_URL` is set, even if the UI is later turned off; delete them first if you want them gone.
 
-**Sign-in.** OpenID Connect authorization-code flow with PKCE. The ID token's signature, issuer, audience, expiry and nonce are checked against the provider's keys. The user is an admin when the claim at `OIDC_ADMIN_CLAIM` (a dotted path) contains `OIDC_ADMIN_VALUE`; the claim is looked for in the ID token, then the access token, then userinfo. The session is a signed, `HttpOnly` cookie limited to `/admin` and lasting `ADMIN_SESSION_HOURS`; it cannot be revoked earlier except by changing `ADMIN_SESSION_SECRET`, which signs everyone out. API keys never open `/admin`, and an admin session never opens `/v1`. Sign-ins, refusals and every key change are written to the audit log (`admin_login`, `admin_denied`, `admin_action`).
+**Sign-in.** OpenID Connect authorization-code flow with PKCE. The ID token's signature, issuer, audience, expiry and nonce are checked against the provider's keys. The user is an admin when the claim at `OIDC_ADMIN_CLAIM` (a dotted path) contains `OIDC_ADMIN_VALUE`; the claim is looked for in the ID token, then the access token, then userinfo. The session is a signed, `HttpOnly` cookie limited to `/admin` and lasting `ADMIN_SESSION_HOURS`; it cannot be revoked earlier except by changing `ADMIN_SESSION_SECRET`, which signs everyone out. API keys never open `/admin`, and an admin session never opens `/v1`. Sign-ins, refusals and every key change are written to the audit log (`admin_login`, `admin_denied`, `admin_action`; and `portal_login`, `portal_denied`, `portal_action` for the key portal).
 
 Keycloak setup:
 
@@ -282,6 +283,48 @@ The gateway refuses to start if the UI is enabled with any of these (other than 
 | `USAGE_RETENTION_DAYS` / `UI_EVENTS_MAX` | `30` / `10000` | History kept in Redis. |
 | `KEY_REFRESH_SECONDS` | `15` | How often replicas pick up key changes. |
 
+### Self-service keys
+
+`SELF_SERVICE_ENABLED=true` serves a portal at `/portal` where people sign in with the same identity provider and issue their own API keys, so admins do not have to hand keys out. It needs `REDIS_URL` and the OIDC settings above.
+
+![Key portal](docs/img/portal.png)
+
+- **Who may use it**: anyone whose `OIDC_USER_CLAIM` contains `OIDC_USER_VALUE` (default: Keycloak realm role `mantle-user`), and admins. `OIDC_USER_VALUE=*` allows everyone who can sign in.
+- **Keys**: up to `SELF_SERVICE_MAX_KEYS` per person, named `<email>-<name>`, shown once and stored as a hash. People can rotate, renew and delete their own keys and see their own usage, and nothing of anyone else's ([new key](docs/img/portal-new-key.png)).
+- **Expiry**: a key stops working `SELF_SERVICE_KEY_DAYS` after it was created, rotated or renewed. Renewing needs a sign-in, so someone who has left the identity provider loses access when their keys run out.
+- **Limits per person**: all of one person's keys draw on a single allowance, so a second key does not double it.
+- **Tiers**: the allowance comes from `tiers` in `security.yaml`. A person gets the first tier whose `groups` include one of their roles or groups; a tier without `groups` is open to everyone. Group changes take effect at the person's next sign-in to the portal. Someone who matches no tier (or when there are no tiers) gets the file's `defaults`, so end the list with a tier that has no `groups`.
+
+```yaml
+tiers:
+  - name: power-user
+    groups: [mantle-power]          # values of OIDC_USER_CLAIM
+    limits: {requests_per_minute: 300, tokens_per_day: 20000000}
+  - name: standard                  # everyone else
+    max_tokens: 8000
+    limits: {requests_per_minute: 60, tokens_per_minute: 200000, tokens_per_day: 2000000, concurrent: 4}
+```
+
+A tier takes the same fields as a key (`models`, `endpoints`, `max_tokens`, `limits`, `inspect`). Admin-made keys can use one too (`tier: standard`, or the Tier field in the admin UI); those keep a separate allowance per key.
+
+In the admin UI, self-service keys appear in **Keys** like any other, and **People** lists each person with their tier, keys and usage ([screenshot](docs/img/admin-people.png)). **Block** refuses all of a person's keys within `KEY_REFRESH_SECONDS` and stops them creating more, until unblocked. Use it for leavers and misuse: removing someone from the identity provider does not by itself revoke keys they already hold (they simply cannot renew them).
+
+Setup, on top of the admin UI's:
+
+1. In Keycloak add the redirect URI `<PORTAL_BASE_URL>/portal/callback` and post-logout URI `<PORTAL_BASE_URL>/portal` to the same client.
+2. Create a realm role `mantle-user` (and one per tier, such as `mantle-power`) and assign them, typically through groups.
+3. Set `SELF_SERVICE_ENABLED=true`, and `PORTAL_BASE_URL` if users reach the gateway on a different address from admins.
+
+The portal can run without the admin UI, and unlike `/admin` it has to be reachable by your users.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SELF_SERVICE_ENABLED` | `false` | Serve `/portal`. |
+| `PORTAL_BASE_URL` | `ADMIN_BASE_URL` | External URL users reach the portal on. |
+| `OIDC_USER_CLAIM` / `OIDC_USER_VALUE` | `OIDC_ADMIN_CLAIM` / `mantle-user` | Who may self-serve, and the claim tiers match on. `*` = anyone signed in. |
+| `SELF_SERVICE_MAX_KEYS` | `3` | Keys per person. |
+| `SELF_SERVICE_KEY_DAYS` | `90` | Key lifetime after issue or renewal (`0` = no expiry). |
+
 Upstream errors come back with their HTTP status in OpenAI's error shape (`{"error": {"message", "type", "code"}}`).
 
 ## Kubernetes
@@ -310,7 +353,7 @@ Images are built by CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) 
 
 ## Other clients
 
-- **Claude Code**: `ANTHROPIC_BASE_URL=http://localhost:8080 ANTHROPIC_AUTH_TOKEN=$API_KEY ANTHROPIC_MODEL=claude-opus-5-5 claude`. Requests go through `/v1/messages` unchanged, so any `anthropic-beta` flags the client sends must be supported by Mantle.
+- **Claude Code**: `ANTHROPIC_BASE_URL=http://localhost:8080 ANTHROPIC_AUTH_TOKEN=$API_KEY ANTHROPIC_MODEL=claude-opus-5-5 claude` (any gateway key works, including a self-service one). Requests go through `/v1/messages` unchanged, so any `anthropic-beta` flags the client sends must be supported by Mantle.
 - **Codex CLI / Responses clients**: base URL `http://localhost:8080/v1`, API key `$API_KEY`, wire API `responses`.
 - **OpenAI SDKs / LangChain / LibreChat …**: base URL `http://localhost:8080/v1`.
 

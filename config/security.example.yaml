@@ -30,6 +30,13 @@ keys:
     inspect: false             # exempt from content inspection
     # disabled: true           # revoke without deleting the entry
 
+# tiers:                       # named allowances, for self-service keys (README "Self-service keys")
+#   - name: power-user
+#     groups: [mantle-power]   # roles / groups from the identity provider; first matching tier wins
+#     limits: {requests_per_minute: 300, tokens_per_day: 20000000}
+#   - name: standard           # no groups = everyone else
+#     limits: {requests_per_minute: 60, tokens_per_day: 2000000}
+
 dlp:                           # used when DLP_ENABLED=true
   detectors:                   # block | redact | log | off   (defaults shown)
     aws_access_key: block

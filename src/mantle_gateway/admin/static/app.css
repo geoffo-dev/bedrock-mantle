@@ -173,3 +173,9 @@ dialog h2 { font-size: 16px; }
 .error { color: var(--text-primary); border-left: 3px solid var(--critical); padding: 6px 10px; background: var(--wash); }
 .secret { display: flex; gap: 8px; }
 .secret input { flex: 1; }
+.facts { display: flex; gap: 12px 32px; flex-wrap: wrap; font-size: 18px; }
+.facts div span { display: block; font-size: 12px; color: var(--text-secondary); }
+.head h2 { flex: 1; margin: 0; }
+td .tag { margin-left: 6px; }
+main > .card + .card, main > .card + .head { margin-top: 16px; }
+.tag { white-space: nowrap; }

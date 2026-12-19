@@ -1,4 +1,4 @@
-"""OpenID Connect sign-in (authorization code flow with PKCE) for the admin UI.
+"""OpenID Connect sign-in (authorization code flow with PKCE) for the admin UI and the key portal.
 
 Works with any standards-compliant provider: Keycloak, Microsoft Entra ID, Okta, Google, ...
 """
@@ -54,7 +54,6 @@ class Oidc:
         self.settings = settings
         self.client = client
         self.issuer = settings.oidc_issuer.rstrip("/")
-        self.redirect_uri = settings.admin_base_url.rstrip("/") + "/admin/callback"
         self._config: dict | None = None
         self._config_at = 0.0
         self._keys: dict[str, Any] = {}
@@ -98,11 +97,11 @@ class Oidc:
             return self._keys[kid]
         raise OidcError("Token was signed with a key the identity provider does not publish")
 
-    async def authorize_url(self, state: str, nonce: str, challenge: str) -> str:
+    async def authorize_url(self, state: str, nonce: str, challenge: str, redirect_uri: str) -> str:
         query = {
             "response_type": "code",
             "client_id": self.settings.oidc_client_id,
-            "redirect_uri": self.redirect_uri,
+            "redirect_uri": redirect_uri,
             "scope": self.settings.oidc_scopes,
             "state": state,
             "nonce": nonce,
@@ -111,12 +110,12 @@ class Oidc:
         }
         return f"{(await self.config())['authorization_endpoint']}?{urlencode(query)}"
 
-    async def exchange(self, code: str, verifier: str) -> dict:
+    async def exchange(self, code: str, verifier: str, redirect_uri: str) -> dict:
         config = await self.config()
         form = {
             "grant_type": "authorization_code",
             "code": code,
-            "redirect_uri": self.redirect_uri,
+            "redirect_uri": redirect_uri,
             "code_verifier": verifier,
         }
         s = self.settings
@@ -183,13 +182,21 @@ class Oidc:
         s = self.settings
         return any(s.oidc_admin_value in claim_values(c, s.oidc_admin_claim) for c in sources)
 
-    async def end_session_url(self) -> str | None:
+    def user_values(self, sources: list[dict]) -> set[str]:
+        """Every role / group the person holds at OIDC_USER_CLAIM."""
+        return set().union(*(claim_values(c, self.settings.user_claim) for c in sources))
+
+    def is_user(self, sources: list[dict]) -> bool:
+        wanted = self.settings.oidc_user_value
+        return wanted == "*" or wanted in self.user_values(sources)
+
+    async def end_session_url(self, return_to: str) -> str | None:
         endpoint = (await self.config()).get("end_session_endpoint")
         if not endpoint:
             return None
         query = {
             "client_id": self.settings.oidc_client_id,
-            "post_logout_redirect_uri": self.settings.admin_base_url.rstrip("/") + "/admin",
+            "post_logout_redirect_uri": return_to,
         }
         return f"{endpoint}?{urlencode(query)}"
 
@@ -201,11 +208,12 @@ def describe(claims: dict) -> dict:
 
 
 def check_settings(settings: Settings) -> None:
-    """Refuse to start an admin UI that would be unauthenticated or unusable."""
+    """Refuse to start an admin UI or key portal that would be unauthenticated or unusable."""
+    what = "ADMIN_UI_ENABLED=true" if settings.admin_ui_enabled else "SELF_SERVICE_ENABLED=true"
     missing = [
         name.upper()
         for name in (
-            "admin_base_url",
+            "admin_base_url" if settings.admin_ui_enabled else "portal_url",
             "oidc_issuer",
             "oidc_client_id",
             "oidc_client_secret",
@@ -213,9 +221,12 @@ def check_settings(settings: Settings) -> None:
         )
         if not getattr(settings, name)
     ]
+    missing = ["PORTAL_BASE_URL" if m == "PORTAL_URL" else m for m in missing]
     if missing:
-        raise ValueError(f"ADMIN_UI_ENABLED=true requires {', '.join(missing)}")
+        raise ValueError(f"{what} requires {', '.join(missing)}")
     if len(settings.admin_session_secret) < 32:
         raise ValueError("ADMIN_SESSION_SECRET must be at least 32 characters (try: openssl rand -hex 32)")
     if not settings.oidc_admin_claim or not settings.oidc_admin_value:
         raise ValueError("OIDC_ADMIN_CLAIM and OIDC_ADMIN_VALUE must not be empty")
+    if settings.self_service_enabled and not settings.oidc_user_value:
+        raise ValueError("OIDC_USER_VALUE must not be empty (use * to let anyone who can sign in self-serve)")

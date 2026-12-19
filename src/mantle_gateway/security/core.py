@@ -83,7 +83,7 @@ class Security:
             self.limiter = MemoryLimiter()
         self.keys = KeyStore(self.redis, self.identity) if self.redis is not None else None
         self.usage = None
-        if settings.admin_ui_enabled:
+        if settings.web_ui:
             self.usage = (
                 RedisUsageStore(self.redis, settings.usage_retention_days, settings.ui_events_max)
                 if self.redis is not None
@@ -138,11 +138,11 @@ class Security:
         limits = policy.limits
         if not limits.any:
             return
-        if not self.gate.acquire(principal.id, limits.concurrent):
+        if not self.gate.acquire(principal.limit_key, limits.concurrent):
             raise deny(ctx, 429, "rate_limited", "Too many concurrent requests for this API key", 1)
         ctx.slot_held = limits.concurrent is not None
         try:
-            denial = await self.limiter.acquire(principal.id, limits)
+            denial = await self.limiter.acquire(principal.limit_key, limits)
         except LimiterUnavailable as exc:
             raise deny(ctx, 503, "rate_limited", "Rate limiting is temporarily unavailable", 5) from exc
         if denial:
@@ -277,11 +277,11 @@ class Security:
         if principal:
             if ctx.slot_held:
                 ctx.slot_held = False
-                self.gate.release(principal.id)
+                self.gate.release(principal.limit_key)
             limits = principal.policy.limits
             tokens = ctx.total_tokens
             if tokens and (limits.tokens_per_minute is not None or limits.tokens_per_day is not None):
-                spawn(self.limiter.debit(principal.id, limits, tokens), self._tasks)
+                spawn(self.limiter.debit(principal.limit_key, limits, tokens), self._tasks)
         if self.metrics:
             self.metrics.observe(ctx, duration)
         if (self.audit or self.usage) and ctx.path.startswith("/v1/"):
@@ -291,13 +291,15 @@ class Security:
             if self.usage:
                 self.usage.record(event)
 
-    def admin_event(self, ctx: RequestContext, name: str, admin: str | None, **fields: Any) -> None:
-        """Record something an admin did (or was refused) in the audit log and the activity view."""
+    def admin_event(
+        self, ctx: RequestContext, name: str, admin: str | None, role: str = "admin", **fields: Any
+    ) -> None:
+        """Record what an admin or portal user did (or was refused) in the audit log and activity view."""
         event = {
             "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
             "event": name,
             "request_id": ctx.request_id,
-            "admin": admin,
+            role: admin,
             "client_ip": ctx.client_ip,
             "method": ctx.method,
             "path": ctx.path,

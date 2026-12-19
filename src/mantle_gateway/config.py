@@ -97,6 +97,25 @@ class Settings(BaseSettings):
     usage_retention_days: int = 30
     ui_events_max: int = 10000  # recent events kept for the activity view
     key_refresh_seconds: float = 15  # how often replicas pick up key changes made in the UI
+    # Optional self-service portal at /portal (README "Self-service keys"): users issue their own keys
+    self_service_enabled: bool = False
+    portal_base_url: str = ""  # public URL users reach the portal on; defaults to ADMIN_BASE_URL
+    oidc_user_claim: str = ""  # claim holding the user's roles / groups; defaults to OIDC_ADMIN_CLAIM
+    oidc_user_value: str = "mantle-user"  # role / group allowed to self-serve; "*" = anyone who can sign in
+    self_service_max_keys: int = 3  # keys one person may hold
+    self_service_key_days: int = 90  # keys expire this long after issue or renewal (0 = never)
+
+    @property
+    def portal_url(self) -> str:
+        return (self.portal_base_url or self.admin_base_url).rstrip("/")
+
+    @property
+    def user_claim(self) -> str:
+        return self.oidc_user_claim or self.oidc_admin_claim
+
+    @property
+    def web_ui(self) -> bool:
+        return self.admin_ui_enabled or self.self_service_enabled
 
     @property
     def api_keys(self) -> list[str]:

@@ -22,6 +22,14 @@ REALM = "/realms/test"
 CLIENT_ID, CLIENT_SECRET = "mantle-admin-ui", "oidc-secret"
 ADMIN = {"sub": "u-1", "email": "admin@example.com", "name": "Ada Admin", "roles": ["mantle-admin"]}
 VIEWER = {"sub": "u-2", "email": "viewer@example.com", "name": "Vic Viewer", "roles": ["offline_access"]}
+USER = {"sub": "u-3", "email": "jo@example.com", "name": "Jo User", "roles": ["mantle-user"]}
+OTHER = {"sub": "u-4", "email": "sam@example.com", "name": "Sam Other", "roles": ["mantle-user"]}
+POWER = {
+    "sub": "u-5",
+    "email": "pat@example.com",
+    "name": "Pat Power",
+    "roles": ["mantle-user", "mantle-power"],
+}
 
 
 def add_oidc_routes(app: FastAPI) -> None:
@@ -48,6 +56,15 @@ def add_oidc_routes(app: FastAPI) -> None:
             "jwks_uri": f"{iss}/protocol/openid-connect/certs",
             "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
         }
+
+    @app.get(REALM + "/_as/{name}")
+    async def switch_user(name: str):
+        """Local demos only: choose who the next sign-in is (admin, viewer, user, other, power)."""
+        people = {"admin": ADMIN, "viewer": VIEWER, "user": USER, "other": OTHER, "power": POWER}
+        if name not in people:
+            return JSONResponse(status_code=404, content={"error": "unknown user"})
+        app.state.oidc["user"] = people[name]
+        return {"user": people[name]["email"]}
 
     @app.get(base + "/certs")
     async def certs():
