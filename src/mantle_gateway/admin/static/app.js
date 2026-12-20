@@ -82,11 +82,13 @@ function controlInputs(policy) {
   }));
   const hint = (name) => (name === "output"
     ? (available.dlp || available.guardrail ? `Gateway default: ${available.output ? "on" : "off"}` : "Needs DLP or a guardrail on this gateway")
-    : available[name] ? "Enabled on this gateway" : "Not enabled on this gateway: has no effect");
+    : name === "record"
+      ? (available.record ? `Off unless switched on. Text is kept ${state.me.content_days} days for admins to read under Activity.` : "Not enabled on this gateway (ACTIVITY_CONTENT): has no effect")
+      : available[name] ? "Enabled on this gateway" : "Not enabled on this gateway: has no effect");
   return {
     value: () => Object.fromEntries(CONTROLS.map(([name]) => [name, selects[name].value === "" ? null : selects[name].value === "on"])),
     node: (text) => h("fieldset", { class: "controls" }, h("legend", null, "Content controls"),
-      h("div", { class: "cols three" }, CONTROLS.map(([name, label]) => h("label", { class: "field" }, h("span", null, label), selects[name], h("small", null, hint(name))))),
+      h("div", { class: "cols" }, CONTROLS.map(([name, label]) => h("label", { class: "field" }, h("span", null, label), selects[name], h("small", null, hint(name))))),
       text ? h("small", null, text) : null),
   };
 }
@@ -147,7 +149,7 @@ async function keys() {
     { title: "Key", cell: (k) => h("a", { href: `#/keys/${encodeURIComponent(k.id)}` }, k.id) },
     { title: "Issued to", cell: (k) => [k.owner || h("span", { class: "muted" }, k.note || "–"),
       k.user ? h("span", { class: "tag", title: "Created by this person in the key portal" }, "self-service") : null] },
-    { title: "Status", cell: keyStatus },
+    { title: "Status", cell: (k) => [keyStatus(k), k.recording ? recordingTag() : null] },
     { title: "Limits", cls: "detail", cell: (k) => (k.source === "env" ? "Defaults" : k.tier ? `Tier: ${k.tier}` : limitsText(k.limits)) },
     { title: "Last used", cls: "nowrap", cell: (k) => ago(k.last_used) },
     { title: "Requests", cls: "num", cell: (k) => full.format((used[k.id] || {}).requests || 0) },
@@ -281,6 +283,29 @@ function eventDetail(e) {
   return parts.join(" · ");
 }
 
+const recordingTag = () => h("span", { class: "tag rec", title: "Prompts and responses sent with this key are being recorded" }, "recording");
+const endUserLink = (name) => h("a", { href: `#/end-users/${encodeURIComponent(name)}`, title: "Show this end user" }, name);
+
+async function showContent(e) {
+  const body = h("div", { class: "content" }, h("p", { class: "muted" }, "Loading…"));
+  dialog.onclose = null;
+  dialog.replaceChildren(h("form", { method: "dialog" },
+    h("h2", null, "Recorded request"),
+    h("p", { class: "muted" }, [when(e.ts), e.principal, e.end_user, e.model, e.request_id].filter(Boolean).join(" · ")),
+    body,
+    h("div", { class: "buttons" }, h("button", { class: "primary", type: "submit" }, "Close"))));
+  dialog.showModal();
+  try {
+    const data = await api(`/events/${encodeURIComponent(e.request_id)}/content`);
+    const block = (title, text) => h("section", null, h("h3", null, title),
+      text != null ? h("pre", { tabindex: 0 }, text) : h("p", { class: "muted" }, "Nothing recorded."));
+    body.replaceChildren(block("Prompt", data.request), block("Response", data.response),
+      h("small", { class: "muted" }, `Text only: the part of the request the gateway inspects, with secrets it detects masked, cut off after a size limit. Kept ${data.days} days. Opening this was written to the audit log.`));
+  } catch (err) {
+    body.replaceChildren(h("div", { class: "error", role: "alert" }, err.message));
+  }
+}
+
 function eventTable(rows, withKey) {
   return table([
     { title: "Time", cls: "nowrap", cell: (e) => when(e.ts) },
@@ -288,14 +313,15 @@ function eventTable(rows, withKey) {
     withKey && { title: "Key", cell: (e) => (e.principal ? h("a", { href: `#/keys/${encodeURIComponent(e.principal)}` }, e.principal)
       : e.admin ? h("span", { title: "Signed-in admin" }, e.admin)
         : e.user ? h("span", { title: "Signed-in user" }, e.user) : h("span", { class: "muted" }, "–")) },
-    { title: "End user", cell: (e) => e.end_user || h("span", { class: "muted" }, "–") },
+    { title: "End user", cell: (e) => (e.end_user ? endUserLink(e.end_user) : h("span", { class: "muted" }, "–")) },
     { title: "Model", cls: "nowrap", cell: (e) => e.model || h("span", { class: "muted" }, "–") },
     { title: "Status", cls: "num", cell: (e) => e.status || "" },
     // Cost shares the tokens column: a column of its own pushes Detail off the screen.
     { title: priced() ? "Tokens in / out · est. cost" : "Tokens in / out", cls: "num nowrap", cell: (e) => (e.status
       ? `${compact(e.input_tokens)} / ${compact(e.output_tokens)}${e.cost != null ? ` · ${money(e.cost)}` : ""}` : "") },
     // Detail comes before the two least-used columns, which are the ones a narrow window scrolls away.
-    { title: "Detail", cls: "detail", cell: eventDetail },
+    { title: "Detail", cls: "detail", cell: (e) => [eventDetail(e), e.has_content
+      ? h("button", { class: "small view", type: "button", title: "Read the recorded prompt and response", onclick: () => showContent(e) }, "View text") : null] },
     { title: "Time taken", cls: "num nowrap", cell: (e) => (e.duration_ms != null ? `${full.format(e.duration_ms)} ms` : "") },
     { title: "Client", cls: "nowrap", cell: (e) => e.client_ip || "" },
   ].filter(Boolean), rows, "No matching events.");
@@ -312,6 +338,7 @@ async function keyDetail(id) {
     key.models ? `Models: ${key.models.join(", ")}` : "All models",
     key.endpoints ? `Endpoints: ${key.endpoints.join(", ")}` : null,
     key.user ? "Self-service key" : null, key.tier ? `Tier: ${key.tier}` : null,
+    key.recording ? "Prompts and responses are being recorded" : null,
     key.source !== "env" ? `Limits: ${limitsText(key.limits)}` : null,
     controlsText(key) ? `Controls: ${controlsText(key)}` : null,
     data.budget ? `Budget: ${budgetText(data.budget)}${data.budget.shared ? " (across all of this person's keys)" : ""}` : null,
@@ -330,7 +357,7 @@ async function keyDetail(id) {
       h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", null, "End users"),
         h("span", { class: "hint" }, state.me.end_users ? "as reported by the client" : "set AUDIT_USER_HEADER to record them")),
         table([
-          { title: "End user", cell: (u) => u.end_user },
+          { title: "End user", cell: (u) => endUserLink(u.end_user) },
           { title: "Requests", cls: "num", cell: (u) => full.format(u.requests) },
           { title: "Input tokens", cls: "num", cell: (u) => full.format(u.input_tokens) },
           { title: "Output tokens", cls: "num", cell: (u) => full.format(u.output_tokens) },
@@ -341,8 +368,55 @@ async function keyDetail(id) {
   ];
 }
 
+async function endUsers() {
+  const data = await api(`/end-users?range=${state.range}`);
+  const refused = (u) => u.inspection_blocked + u.policy_denied;
+  return [
+    h("div", { class: "head" }, h("h1", null, "End users"), rangeControl(route)),
+    h("p", { class: "sub" }, `People using the gateway through a shared application key, as named by the application, for the ${RANGE_TEXT[state.range]}. The name is whatever the application sends: it identifies, it does not authenticate.`),
+    h("section", { class: "card" }, table([
+      { title: "End user", cell: (u) => endUserLink(u.end_user) },
+      { title: "Through", cls: "detail", cell: (u) => u.keys.flatMap((k, i) => [i ? ", " : null, h("a", { href: `#/keys/${encodeURIComponent(k)}` }, k)]) },
+      { title: "Requests", cls: "num", cell: (u) => full.format(u.requests) },
+      { title: "Input tokens", cls: "num", cell: (u) => full.format(u.input_tokens) },
+      { title: "Output tokens", cls: "num", cell: (u) => full.format(u.output_tokens) },
+      spendColumn(),
+      { title: "Blocked or denied", cls: "num", cell: (u) => full.format(refused(u)) },
+      { title: "Rate limited", cls: "num", cell: (u) => full.format(u.rate_limited) },
+      { title: "Errors", cls: "num", cell: (u) => full.format(u.errors) },
+    ], data.users, state.me.end_users ? "No end users seen in this period." : "Set AUDIT_USER_HEADER to the header your application sends, to record end users.")),
+  ];
+}
+
+async function endUserDetail(name) {
+  const [data, recent] = await Promise.all([
+    api(`/overview?range=${state.range}&end_user=${encodeURIComponent(name)}`),
+    api(`/events?limit=50&end_user=${encodeURIComponent(name)}`),
+  ]);
+  return [
+    h("div", { class: "head" }, h("h1", null, h("a", { href: "#/end-users", class: "muted" }, "End users"), " / ", name), rangeControl(route)),
+    h("p", { class: "sub" }, "Usage reported under this name, across every application key it came through."),
+    tiles(data.totals),
+    h("div", { class: "grid" }, usageCharts(data)),
+    h("div", { class: "grid" },
+      card("Tokens by model", "input + output", barList(data.models.map((m) => ({
+        label: m.model === "-" ? "(none)" : m.model, value: m.input_tokens + m.output_tokens, tip: usageTip(m),
+      })), "No token usage in this period."), () => modelTable(data.models)),
+      h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", null, "Application keys"), h("span", { class: "hint" }, "where the requests came from")),
+        table([
+          { title: "Key", cell: (k) => h("a", { href: `#/keys/${encodeURIComponent(k.principal)}` }, k.principal) },
+          { title: "Requests", cls: "num", cell: (k) => full.format(k.requests) },
+          { title: "Input tokens", cls: "num", cell: (k) => full.format(k.input_tokens) },
+          { title: "Output tokens", cls: "num", cell: (k) => full.format(k.output_tokens) },
+          spendColumn(),
+        ], data.keys, "No requests in this period."))),
+    h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", null, "Recent activity"),
+      h("a", { class: "hint", href: `#/activity?end_user=${encodeURIComponent(name)}` }, "See all")), eventTable(recent.events, true)),
+  ];
+}
+
 async function activity(params) {
-  const filters = { principal: params.get("principal") || "", event: params.get("event") || "", q: params.get("q") || "" };
+  const filters = { principal: params.get("principal") || "", event: params.get("event") || "", q: params.get("q") || "", end_user: params.get("end_user") || "" };
   const query = new URLSearchParams({ limit: "300" });
   for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
   const [list, data] = await Promise.all([api("/keys"), api(`/events?${query}`)]);
@@ -362,7 +436,11 @@ async function activity(params) {
     onkeydown: (ev) => { if (ev.key === "Enter") { filters.q = ev.target.value.trim(); apply(); } } });
   return [
     h("div", { class: "head" }, h("h1", null, "Activity")),
-    h("p", { class: "sub" }, "Most recent requests and admin changes. Prompts and responses are never shown here."),
+    h("p", { class: "sub" }, state.me.controls.record
+      ? "Most recent requests and admin changes. Prompt and response text is kept only for keys with recording switched on; open it with View text."
+      : "Most recent requests and admin changes. Prompt and response text is not recorded on this gateway."),
+    filters.end_user ? h("p", { class: "sub" }, "End user: ", h("strong", null, filters.end_user), " ",
+      h("button", { class: "small", type: "button", onclick: () => { filters.end_user = ""; apply(); } }, "Clear")) : null,
     h("div", { class: "filters" }, keySelect, eventSelect, search,
       h("button", { type: "button", onclick: () => { filters.q = search.value.trim(); apply(); } }, "Search"),
       h("button", { class: "ghost", type: "button", onclick: route }, "Refresh")),
@@ -384,7 +462,7 @@ async function people() {
       h("div", null, p.tier || h("span", { class: "muted" }, "Defaults")),
       p.policy ? h("small", { class: "muted" }, "Own: ", [limitsText(p.policy.limits) === "Defaults" ? null : limitsText(p.policy.limits),
         p.policy.max_tokens != null ? `${compact(p.policy.max_tokens)} max output tokens` : null, controlsText(p.policy)].filter(Boolean).join(", ")) : null] },
-    { title: "Keys", cls: "detail", cell: (p) => p.keys.flatMap((k, i) => [i ? ", " : null, h("a", { href: `#/keys/${encodeURIComponent(k.id)}` }, k.id)]) },
+    { title: "Keys", cls: "detail", cell: (p) => p.keys.flatMap((k, i) => [i ? ", " : null, h("a", { href: `#/keys/${encodeURIComponent(k.id)}` }, k.id), k.recording ? recordingTag() : null]) },
     { title: "Last used", cls: "nowrap", cell: (p) => ago(p.last_used) },
     { title: "Requests", cls: "num", cell: (p) => full.format(p.requests) },
     { title: "Tokens", cls: "num", cell: (p) => compact(p.input_tokens + p.output_tokens) },
@@ -409,7 +487,7 @@ async function route() {
   const [path, query] = (location.hash.slice(1) || "/overview").split("?");
   const parts = path.split("/").filter(Boolean);
   const section = parts[0] || "overview";
-  view.classList.toggle("wide", section === "activity" || section === "people"); // its table has the most columns
+  view.classList.toggle("wide", ["activity", "people", "end-users"].includes(section)); // the widest tables
   for (const link of document.querySelectorAll("#nav a")) {
     if (link.getAttribute("href") === `#/${section}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -419,6 +497,8 @@ async function route() {
     if (section === "keys" && parts[1]) content = await keyDetail(decodeURIComponent(parts[1]));
     else if (section === "keys") content = await keys();
     else if (section === "people") content = await people();
+    else if (section === "end-users" && parts[1]) content = await endUserDetail(decodeURIComponent(parts[1]));
+    else if (section === "end-users") content = await endUsers();
     else if (section === "activity") content = await activity(new URLSearchParams(query || ""));
     else content = await overview();
     if (id === state.renderId) view.replaceChildren(...content);
@@ -435,6 +515,7 @@ async function start() {
     location.href = result.redirect;
   });
   document.getElementById("nav-people").hidden = !state.me.self_service;
+  document.getElementById("nav-end-users").hidden = !state.me.end_users;
   if (!state.me.shared_store) {
     const banner = document.getElementById("banner");
     banner.textContent = "No REDIS_URL is configured: this shows only the traffic of the gateway replica that answered, since it last started.";

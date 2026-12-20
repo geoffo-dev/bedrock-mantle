@@ -13,6 +13,8 @@ Setting the UI up (identity provider, Redis, settings) is in the [deployment gui
 | Turn DLP or the guardrail off (or on) for a key or a person | [Content controls](#content-controls) |
 | Cut off a leaked key | [Rotate, disable or delete](#rotate-disable-or-delete-a-key) |
 | Cut off a person | [People → Block](#block-a-person) |
+| See what one person behind a shared app (LibreChat, Open WebUI) is doing | [End users](#end-users) |
+| Read the prompt and response of a request | [Recording prompts and responses](#recording-prompts-and-responses) |
 | Find out why a request was refused | [Activity](#find-out-why-a-request-was-refused) |
 | Change tiers, defaults, DLP patterns or prices | [What needs a config change](#what-needs-a-config-change) |
 
@@ -116,15 +118,35 @@ Typical uses: a temporary higher budget for a project, a higher rate limit for s
 
 Do this for leavers and for misuse. Removing someone from the identity provider stops them signing in to the portal, but keys they already hold keep working until they expire.
 
+## End users
+
+Shown when the gateway has `AUDIT_USER_HEADER` set. A chat front end such as LibreChat or Open WebUI uses one key for everybody, and forwards the signed-in user's name in a header. This view is how you see the individuals behind that key.
+
+![End users](img/admin-end-users.png)
+
+One row per name, across all application keys: requests, tokens, estimated spend, blocked or denied requests, rate-limited requests and errors. Click a name for that person's page:
+
+![One end user](img/admin-end-user.png)
+
+It has the same layout as a key's page: totals, requests and tokens over time, tokens by model, which application keys the requests came through, and their recent requests. **See all** opens Activity filtered to that person. End-user names in Activity and on a key's page link here too.
+
+Things to keep in mind:
+
+- The name is whatever the application sends. It is reliable only as far as you trust the application and its key; it is not a login.
+- You cannot set limits or controls on an end user. Limits belong to the application's key. To limit individuals, give them their own keys through the portal ([People](#people)).
+- **People** and **End users** are different lists: People have their own keys from the portal; end users share an application's key.
+- A request refused before its model was looked up (for example blocked by DLP) is counted under "(none)" in the model chart.
+
 ## Content controls
 
-Three controls can be set per key and per person:
+Four controls can be set per key and per person:
 
 | Control | What it does | Needs |
 |---|---|---|
 | Secret and card scanning (DLP) | Blocks or masks credentials, card numbers and your custom patterns in prompts | `DLP_ENABLED=true` |
 | Bedrock guardrail | Sends prompts to your Bedrock guardrail | `GUARDRAIL_ID` |
 | Inspect model output | Applies the same checks to responses | One of the two above |
+| Record prompts and responses | Keeps the text so admins can read it under Activity | `ACTIVITY_CONTENT=true` |
 
 Each is **Inherit**, **On** or **Off**. The gateway uses the first setting it finds, in this order:
 
@@ -139,13 +161,33 @@ Two things to keep in mind:
 - **On cannot start an engine.** If the gateway has no guardrail configured, setting the guardrail to On for a key does nothing. The form says so under each control.
 - **Off is an exemption from a security control.** It takes effect immediately and is recorded in the audit log with your name. Prefer the narrowest scope that solves the problem (one key rather than one person, one person rather than a tier), and note the reason in the key's Note field.
 
+## Recording prompts and responses
+
+By default the gateway keeps no prompt or response text. If your deployment allows it (`ACTIVITY_CONTENT=true`), you can switch recording on where you need it:
+
+1. **Keys → Edit** (or **People → Edit**), set **Record prompts and responses** to **On**, and save. The key shows a red *recording* tag in the Keys list.
+2. Requests made with that key from then on have a **View text** button in Activity, on the key's page and on the end user's page.
+3. **View text** shows the prompt and the response.
+
+![A recorded request](img/admin-request-content.png)
+
+Switch it **Off** (or back to Inherit) when you are done. Text already recorded stays readable until it expires.
+
+- **It is text only**, and only the part of the request the gateway inspects: by default the newest turn, not the earlier conversation. Long text is cut off, and anything the DLP patterns match (card numbers, credentials) is masked before it is stored.
+- **It expires.** Text is deleted after 7 days unless your deployment sets `ACTIVITY_CONTENT_DAYS` differently. The request's row stays; the button then reports that nothing is recorded.
+- **Opening it is logged.** Each time you use View text, an *Admin change* event `view_content` with your name, the request ID and the key is written to the audit log and shown in Activity.
+- **Portal users are told.** Someone whose keys are being recorded sees a notice in the key portal. End users of a shared application are not told by the gateway.
+- **Use the narrowest scope**: one key for the time you need it, rather than a tier. You are storing people's conversations; make sure that is allowed where you work.
+
+To record everyone behind a chat front end, switch it on for that application's key. Recording cannot be switched on for a single end user.
+
 ## Activity
 
 ![Activity](img/admin-activity.png)
 
-The most recent requests and admin actions across all keys: time, result, key, end user, model, status, tokens and estimated cost, detail, time taken and client address. Prompt and response text is never shown here.
+The most recent requests and admin actions across all keys: time, result, key, end user, model, status, tokens and estimated cost, detail, time taken and client address. Prompt and response text appears only for keys with [recording](#recording-prompts-and-responses) switched on, behind **View text**; it is never in the list itself.
 
-Filter by key or by event, or search by model, end user, client address or request ID.
+Filter by key or by event, or search by model, end user, client address or request ID. Clicking an end user's name opens [their page](#end-users).
 
 ### Find out why a request was refused
 
@@ -178,6 +220,8 @@ The UI changes keys and people. These live in files and need a redeploy:
 | Model list, aliases and prices | `models.yaml` |
 | Who counts as an admin or a user | `OIDC_ADMIN_*`, `OIDC_USER_*` |
 | Switching an engine on or off for the whole gateway | `DLP_ENABLED`, `GUARDRAIL_ID`, `INSPECT_OUTPUT` |
+| Allowing recording at all, and how long text is kept | `ACTIVITY_CONTENT`, `ACTIVITY_CONTENT_DAYS` |
+| Which header names the end user | `AUDIT_USER_HEADER` |
 
 ## Things to know
 

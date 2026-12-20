@@ -107,6 +107,12 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
                 "available": security.keys is not None,
                 "blocked": session["sub"] in identity.blocked_users,
                 "budget": budget,
+                # Shown to the person: an admin can read prompts and responses sent with their keys.
+                "recorded": security.recording
+                and (
+                    policy.record
+                    or any(identity.principal_of(e).policy.record for e in identity.keys_of(session["sub"]))
+                ),
                 "currency": security.currency,
                 "priced": security.priced,
             }

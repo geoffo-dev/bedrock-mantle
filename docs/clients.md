@@ -39,7 +39,7 @@ If your organisation has turned on self-service keys, you do not need to ask any
 What else the portal shows:
 
 - **Your allowance**: requests per minute, tokens per day, monthly budget and so on. It is shared by all your keys, so a second key does not give you more. It comes from your group, and an admin can change it for you.
-- **Your usage** and estimated spend, and your **last 100 requests** with model, result, tokens, time taken and request ID. Prompt and response text is never stored or shown.
+- **Your usage** and estimated spend, and your **last 100 requests** with model, result, tokens, time taken and request ID. Prompt and response text is never shown here. It is not stored either, unless an admin has switched on recording for your keys, in which case the portal shows a notice at the top.
 - **Rotate** (new secret, same key), **Renew** (push the expiry date out) and **Delete** for each key.
 
 Keys expire after a set period (90 days unless your admins chose otherwise). Sign in and renew before then; an expired key gets `401`. Use a separate key per machine or job, so one can be rotated without disturbing the others.
@@ -107,7 +107,7 @@ endpoints:
         x-user-email: "{{LIBRECHAT_USER_EMAIL}}"   # forward the signed-in user
 ```
 
-- With the `headers` entry, set `AUDIT_USER_HEADER=x-user-email` on the gateway to record each LibreChat user. One gateway can only read one such header, so if Open WebUI and LibreChat share a gateway, make both send the same header name.
+- With the `headers` entry, set `AUDIT_USER_HEADER=x-user-email` on the gateway to record each LibreChat user. Admins then see each person under **End users** in the admin UI, with their own usage dashboard and request list. One gateway can only read one such header, so if Open WebUI and LibreChat share a gateway, make both send the same header name.
 - **A key per person:** set `apiKey: "user_provided"`. LibreChat then asks each user for a key, and they paste the one from the portal.
 - If a model rejects a parameter LibreChat sends by default, list it under `dropParams` for the endpoint.
 

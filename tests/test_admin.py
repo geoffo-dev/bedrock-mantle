@@ -356,7 +356,8 @@ def test_key_lifecycle(gateway, mock, server):
             "budget_per_month": None,
         },
         "inspect": None,
-        "controls": {"dlp": None, "guardrail": None, "output": None},
+        "controls": {"dlp": None, "guardrail": None, "output": None, "record": None},
+        "recording": False,
         "source": "managed",
         "expired": False,
         "last_used": 0,
@@ -453,9 +454,9 @@ def test_a_malformed_stored_rollup_field_is_ignored(gateway, mock):
     client = gateway(**ADMIN_SETTINGS)
     chat(client)
     store = client.app.state.security.usage
-    hour = next(iter(store._models))
-    store._models[hour]["a\tb\tc\trequests"] = 9
-    store._users[hour]["a\tb\tc\trequests"] = 9
+    hour = next(iter(store._rollups["model"]))
+    for kind in store._rollups:
+        store._rollups[kind][hour]["a\tb\tc\trequests"] = 9
     admin(client, mock)
     data = client.get("/admin/api/overview")
     assert data.status_code == 200 and data.json()["totals"]["requests"] == 1

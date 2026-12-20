@@ -193,7 +193,7 @@ keys:
     controls: {dlp: false, guardrail: false}
 ```
 
-The three controls are `dlp`, `guardrail` and `output`. A control left out is inherited; the first setting found wins, looking at the key, then the person (set in the admin UI), then the tier, then `defaults`, then the gateway settings above. `controls` chooses who an engine applies to and cannot start one: `dlp: true` does nothing without `DLP_ENABLED`, nor `guardrail: true` without `GUARDRAIL_ID`. The older `inspect: false` still exempts a key from all three.
+The inspection controls are `dlp`, `guardrail` and `output`; a fourth, `record`, is described under [Recording prompts and responses](#recording-prompts-and-responses). A control left out is inherited; the first setting found wins, looking at the key, then the person (set in the admin UI), then the tier, then `defaults`, then the gateway settings above. `controls` chooses who an engine applies to and cannot start one: `dlp: true` does nothing without `DLP_ENABLED`, nor `guardrail: true` without `GUARDRAIL_ID`. The older `inspect: false` still exempts a key from all three inspection controls.
 
 ### Audit log
 
@@ -247,7 +247,8 @@ That adds Prometheus (`localhost:9090`), Grafana (`localhost:3001`, `admin` / `a
 | `INSPECT_SCOPE` | `last_user` | `last_user` or `all`. |
 | `INSPECT_OUTPUT` | `false` | Also inspect model output. |
 | `AUDIT_LOG` | `false` | JSON audit events on stdout. |
-| `AUDIT_LOG_CONTENT` / `AUDIT_CONTENT_MAX_BYTES` | `false` / `16384` | Record prompt and response text. |
+| `AUDIT_LOG_CONTENT` / `AUDIT_CONTENT_MAX_BYTES` | `false` / `16384` | Write prompt and response text to the audit log, for every request. |
+| `ACTIVITY_CONTENT` / `ACTIVITY_CONTENT_DAYS` | `false` / `7` | Let admins record prompt and response text for chosen keys and read it in the admin UI; days it is kept. See [Recording prompts and responses](#recording-prompts-and-responses). |
 | `AUDIT_USER_HEADER` | – | Request header recorded as `end_user`. |
 | `METRICS_ENABLED` / `METRICS_TOKEN` | `false` / – | Prometheus endpoint and its optional token. |
 | `LOG_FORMAT` | `text` | `text` or `json`. |
@@ -288,11 +289,30 @@ That adds Prometheus (`localhost:9090`), Grafana (`localhost:3001`, `admin` / `a
 | Overview | Requests and tokens over time, top keys and models, security events (blocked, denied, rate limited, failed keys), errors. 24 hours, 7 days or 30 days. |
 | Keys | Every key with owner, status, limits, last use and usage. Create, edit, disable, rotate and delete keys ([screenshot](docs/img/admin-keys.png), [edit form](docs/img/admin-edit-key.png)). |
 | Key detail | One key's usage by model and by end user (with `AUDIT_USER_HEADER`), and its recent requests ([screenshot](docs/img/admin-key-detail.png)). |
-| Activity | Recent requests and admin actions, filtered by key, event, model or end user ([screenshot](docs/img/admin-activity.png)). |
+| End users | With `AUDIT_USER_HEADER`: everyone using the gateway through a shared application key, and a dashboard per end user across keys ([list](docs/img/admin-end-users.png), [one end user](docs/img/admin-end-user.png)). |
+| Activity | Recent requests and admin actions, filtered by key, event, model or end user ([screenshot](docs/img/admin-activity.png)). Where recording is on, the prompt and response text of a request ([screenshot](docs/img/admin-request-content.png)). |
 
 How to use each view is in the [admin guide](docs/admin.md).
 
-**Data.** With `REDIS_URL` set, usage is shared by all replicas: hourly totals kept for `USAGE_RETENTION_DAYS`, plus the last `UI_EVENTS_MAX` events. Each replica batches its writes every 5 seconds, so Redis load does not grow with traffic (a replica that dies loses up to 5 seconds of statistics). Prompts and responses are never stored there, even with `AUDIT_LOG_CONTENT=true`. Without Redis the dashboard shows only the replica that served the page, since its last restart, and keys cannot be managed.
+**Data.** With `REDIS_URL` set, usage is shared by all replicas: hourly totals kept for `USAGE_RETENTION_DAYS`, plus the last `UI_EVENTS_MAX` events. Each replica batches its writes every 5 seconds, so Redis load does not grow with traffic (a replica that dies loses up to 5 seconds of statistics). Totals and the request list never hold prompt or response text, even with `AUDIT_LOG_CONTENT=true`; text is stored only where [recording](#recording-prompts-and-responses) is switched on. Without Redis the dashboard shows only the replica that served the page, since its last restart, and keys cannot be managed.
+
+**End users.** A chat front end holds one key for all its users, so the key alone does not say who asked. If the application forwards the user in a header (Open WebUI and LibreChat can; see the [client guide](docs/clients.md)), set `AUDIT_USER_HEADER` to that header's name. The **End users** view then lists each name with requests, tokens, spend and refusals, and each has its own page with usage over time, by model and by application key, and its recent requests. The name is whatever the application sends, so it identifies people but does not authenticate them, and limits still apply to the application's key. Each distinct name adds a little to the stored totals, so only point this at a header your own applications set.
+
+#### Recording prompts and responses
+
+Off by default, and in two steps so that neither a deployment setting nor a click in the UI is enough on its own:
+
+1. `ACTIVITY_CONTENT=true` on the gateway allows it.
+2. An admin switches **Record prompts and responses** on for a key, a person or a tier, in the same place and with the same inheritance as the [inspection controls](#content-inspection) (`controls: {record: true}` in `security.yaml`).
+
+For requests made with those keys, Activity shows **View text** with the prompt and the response.
+
+- **What is kept**: text only, and the same part of the request that is inspected (by default the new turn, not the whole history; `INSPECT_SCOPE=all` for everything). Images, documents and tool-call arguments are not kept. Each side is cut off at `AUDIT_CONTENT_MAX_BYTES`, and with DLP on, everything a detector matches is masked first.
+- **Where and how long**: in Redis, apart from the request list, deleted after `ACTIVITY_CONTENT_DAYS`. Without Redis it is held in the memory of the replica that served the request.
+- **Who can read it**: admins only. Every time one opens a recorded request, an `admin_action` / `view_content` event with their name and the request ID goes to the audit log and to Activity.
+- **What people are told**: the key portal shows a notice to anyone whose keys are being recorded. End users of a shared application see nothing from the gateway; telling them is up to you.
+
+This stores conversations, so treat that Redis as holding sensitive data, and check what your organisation and local law require before turning it on. It is separate from `AUDIT_LOG_CONTENT`, which writes text for every request to the audit log and nothing to the UI.
 
 **Keys.** Keys created in the UI live in Redis as SHA-256 hashes; the key itself is shown once. They take the same policy fields as `security.yaml`, plus an owner, a note and an expiry date, so an admin can raise one key's limits or budget, or switch DLP, the guardrail or output inspection on or off for it, at any time. Changes reach other replicas within `KEY_REFRESH_SECONDS`. Keys from `security.yaml` and `API_KEY` are listed read-only. Managed keys are loaded whenever `REDIS_URL` is set, even if the UI is later turned off; delete them first if you want them gone.
 
@@ -337,7 +357,7 @@ The gateway refuses to start if the UI is enabled with any of these (other than 
 ![Key portal](docs/img/portal.png)
 
 - **Who may use it**: anyone whose `OIDC_USER_CLAIM` contains `OIDC_USER_VALUE` (default: Keycloak realm role `mantle-user`), and admins. `OIDC_USER_VALUE=*` allows everyone who can sign in.
-- **Keys**: up to `SELF_SERVICE_MAX_KEYS` per person, named `<email>-<name>` (the subject ID stands in for an address the provider marks `email_verified: false`), shown once and stored as a hash. People can rotate, renew and delete their own keys and see their own usage and their last 100 requests (model, result, tokens, time taken, request ID; never prompt or response text), and nothing of anyone else's ([new key](docs/img/portal-new-key.png)).
+- **Keys**: up to `SELF_SERVICE_MAX_KEYS` per person, named `<email>-<name>` (the subject ID stands in for an address the provider marks `email_verified: false`), shown once and stored as a hash. People can rotate, renew and delete their own keys and see their own usage and their last 100 requests (model, result, tokens, time taken, request ID; never prompt or response text), and nothing of anyone else's. If an admin has switched on [recording](#recording-prompts-and-responses) for their keys, the portal says so ([new key](docs/img/portal-new-key.png)).
 - **Expiry**: a key stops working `SELF_SERVICE_KEY_DAYS` after it was created, rotated or renewed. Renewing needs a sign-in, so someone who has left the identity provider loses access when their keys run out.
 - **Limits per person**: all of one person's keys draw on a single allowance, so a second key does not double it.
 - **Tiers**: the allowance comes from `tiers` in `security.yaml`. A person gets the first tier whose `groups` include one of their roles or groups; a tier without `groups` is open to everyone. Group changes take effect at the person's next sign-in to the portal. Someone who matches no tier (or when there are no tiers) gets the file's `defaults`, so end the list with a tier that has no `groups`.

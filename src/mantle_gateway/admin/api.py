@@ -18,7 +18,7 @@ from ..security.core import Security
 from ..security.identity import hash_key, user_bucket
 from .site import Site, body_of, who
 from .site import json_response as json
-from .usage import blank, summarize
+from .usage import blank, end_users, summarize, summarize_end_user
 
 SESSION_COOKIE, LOGIN_COOKIE = "mgw_admin_session", "mgw_admin_login"
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
@@ -69,6 +69,9 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
     )
     router, admin = site.router, site.session
 
+    def recorded(entry: KeyEntry | None) -> bool:
+        return bool(security.recording and entry and security.identity.principal_of(entry).policy.record)
+
     # ------------------------------------------------------------------ usage
     @router.get("/api/me")
     async def me(session: dict = Depends(admin)):
@@ -89,12 +92,21 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
                     "dlp": security.dlp is not None,
                     "guardrail": bool(settings.guardrail_id),
                     "output": settings.inspect_output,
+                    "record": security.recording,
                 },
+                "content_days": settings.activity_content_days,
             }
         )
 
     @router.get("/api/overview")
-    async def overview(range: str = "24h", principal: str | None = None, _: dict = Depends(admin)):  # noqa: A002
+    async def overview(
+        range: str = "24h",  # noqa: A002
+        principal: str | None = None,
+        end_user: str | None = None,
+        _: dict = Depends(admin),
+    ):
+        if end_user:
+            return json(await summarize_end_user(security, range, end_user))
         data = await summarize(security, range, principal)
         entry = security.identity.entry(principal) if principal else None
         if entry is not None:
@@ -111,6 +123,7 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
         principal: str | None = None,
         event: str | None = None,
         q: str | None = None,
+        end_user: str | None = None,
         _: dict = Depends(admin),
     ):
         needle = q.lower() if q else None
@@ -121,12 +134,31 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
                 continue
             if event and item.get("event") != event:
                 continue
+            if end_user and item.get("end_user") != end_user:
+                continue
             if needle and needle not in " ".join(str(v) for v in item.values()).lower():
                 continue
             out.append(item)
             if len(out) >= max(1, min(limit, 500)):
                 break
         return json({"events": out})
+
+    @router.get("/api/end-users")
+    async def list_end_users(range: str = "24h", _: dict = Depends(admin)):  # noqa: A002
+        return json(await end_users(security, range))
+
+    @router.get("/api/events/{request_id}/content")
+    async def event_content(request_id: str, request: Request, session: dict = Depends(admin)):
+        """The recorded prompt and response of one request. Each read is itself recorded."""
+        await security.usage.flush()
+        content = await security.usage.content(request_id)
+        if content is None:
+            raise HTTPException(
+                status_code=404, detail="Nothing is recorded for that request, or it has expired"
+            )
+        owner = content.get("principal") or "-"
+        site.event(request, "action", who(session), action="view_content", detail=f"{request_id} ({owner})")
+        return json({"request_id": request_id, **content, "days": settings.activity_content_days})
 
     # ------------------------------------------------------------------ keys
     @router.get("/api/keys")
@@ -136,6 +168,8 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
         last = await security.usage.last_used()
         keys = [public(e, "managed", last) for e in identity.managed_entries.values()]
         keys += [public(e, "file", last) for e in identity.file_entries.values()]
+        for key in keys:  # whether this key's prompts and responses are being recorded right now
+            key["recording"] = recorded(identity.entry(key["id"]))
         keys.sort(key=lambda k: k["id"].lower())
         if identity.has_default_keys:
             keys.append(
@@ -265,7 +299,7 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
                 {"user": entry.user, "owner": entry.owner, "tier": entry.tier, "keys": [], "last_used": None}
                 | blank(),
             )
-            person["keys"].append(public(entry, "managed", last))
+            person["keys"].append({**public(entry, "managed", last), "recording": recorded(entry)})
             for metric, value in usage.get(entry.id, {}).items():
                 if metric in person and isinstance(value, int) and metric != "user":
                     person[metric] += value

@@ -305,6 +305,7 @@ const CONTROLS = [
   ["dlp", "Secret and card scanning (DLP)"],
   ["guardrail", "Bedrock guardrail"],
   ["output", "Inspect model output"],
+  ["record", "Record prompts and responses"],
 ];
 function controlsText(policy) {
   if (policy && policy.inspect === false) return "all inspection off";
