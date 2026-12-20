@@ -7,6 +7,7 @@ import pytest
 from fakeredis import FakeAsyncRedis, FakeServer
 from fastapi.testclient import TestClient
 
+import mantle_gateway
 from tests.conftest import AUTH, audit_events
 from tests.mock_oidc import ADMIN, OTHER, POWER, USER, VIEWER
 from tests.test_admin import ADMIN_SETTINGS, bearer, chat
@@ -76,6 +77,7 @@ def test_sign_in_needs_the_user_group_and_sessions_do_not_cross(gateway, mock, s
 
     headers = sign_in(client, mock, USER)
     me = client.get("/portal/api/me").json()
+    assert me["version"] == mantle_gateway.__version__
     assert (me["email"], me["tier"], me["max_keys"], me["key_days"], me["available"], me["blocked"]) == (
         "jo@example.com",
         None,

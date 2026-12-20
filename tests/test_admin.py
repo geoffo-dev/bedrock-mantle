@@ -8,6 +8,7 @@ import pytest
 from fakeredis import FakeAsyncRedis, FakeServer
 from fastapi.testclient import TestClient
 
+import mantle_gateway
 from mantle_gateway.admin.oidc import claim_values
 from mantle_gateway.admin.session import sign, verify
 from tests.conftest import AUTH, audit_events
@@ -99,6 +100,7 @@ def test_sign_in_flow_and_session(gateway, mock):
     done = sign_in(client, mock)
     assert done.status_code == 302 and done.headers["location"] == "/admin"
     me = client.get("/admin/api/me").json()
+    assert me["version"] == mantle_gateway.__version__  # shown in the corner of the UI
     assert (me["name"], me["email"], me["shared_store"], me["key_management"]) == (
         "Ada Admin",
         "admin@example.com",

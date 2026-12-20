@@ -162,6 +162,7 @@ async function route() {
 async function start() {
   state.me = await api("/me");
   document.getElementById("who").textContent = state.me.email || state.me.name;
+  document.getElementById("version").textContent = `v${state.me.version}`;
   document.getElementById("signout").addEventListener("click", async () => {
     const result = await api("/logout", { method: "POST" });
     location.href = result.redirect;

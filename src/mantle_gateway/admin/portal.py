@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from .. import __version__
 from ..config import Settings
 from ..security.config import KeyEntry
 from ..security.core import Security
@@ -98,6 +99,7 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
                 "name": session["name"],
                 "email": session["email"],
                 "csrf": session["csrf"],
+                "version": __version__,
                 "tier": tier,
                 "limits": policy.limits.model_dump(),
                 "max_tokens": policy.max_tokens,

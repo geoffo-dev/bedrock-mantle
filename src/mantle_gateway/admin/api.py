@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
+from .. import __version__
 from ..config import Settings
 from ..security.config import KeyEntry, PolicyFields
 from ..security.core import Security
@@ -80,6 +81,7 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
                 "name": session["name"],
                 "email": session["email"],
                 "csrf": session["csrf"],
+                "version": __version__,
                 "shared_store": security.usage.shared,
                 "key_management": security.keys is not None,
                 "retention_days": settings.usage_retention_days,
