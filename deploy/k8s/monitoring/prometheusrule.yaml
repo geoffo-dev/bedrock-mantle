@@ -1,0 +1,91 @@
+# Same alerts as deploy/monitoring/alerts.yml, as a Prometheus Operator resource.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: mantle-gateway
+  labels:
+    app.kubernetes.io/name: mantle-gateway
+spec:
+  groups:
+  - name: mantle-gateway
+    rules:
+    - alert: MantleGatewayDown
+      expr: up{service="mantle-gateway"} == 0
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: Mantle Gateway instance {{ $labels.instance }} is not being scraped
+        description: Prometheus has not been able to scrape the gateway for 2 minutes.
+    - alert: MantleGatewayHighErrorRate
+      expr: sum(rate(mantle_gateway_requests_total{status=~"5.."}[5m])) / sum(rate(mantle_gateway_requests_total[5m])) > 0.05
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: More than 5% of gateway requests are failing with 5xx
+        description: Check upstream Bedrock errors and gateway logs.
+    - alert: MantleGatewaySlowResponses
+      expr: histogram_quantile(0.95, sum by (le) (rate(mantle_gateway_request_duration_seconds_bucket{stream="false"}[10m]))) > 60
+      for: 15m
+      labels:
+        severity: warning
+      annotations:
+        summary: p95 of non-streaming requests is above 60s
+        description: Upstream latency or gateway saturation.
+    - alert: MantleGatewayAuthFailureSpike
+      expr: sum(increase(mantle_gateway_security_events_total{event="auth_failure"}[5m])) > 50
+      for: 0m
+      labels:
+        severity: warning
+      annotations:
+        summary: Burst of failed API key attempts
+        description: 'More than 50 failed authentications in 5 minutes: a misconfigured client or key guessing. See the audit log for client addresses.'
+    - alert: MantleGatewayContentBlocked
+      expr: sum(increase(mantle_gateway_security_events_total{event="inspection_blocked"}[10m])) > 20
+      for: 0m
+      labels:
+        severity: warning
+      annotations:
+        summary: Many requests blocked by content inspection
+        description: More than 20 prompts blocked by DLP / guardrails in 10 minutes.
+    - alert: MantleGatewayPolicyDenied
+      expr: sum(increase(mantle_gateway_security_events_total{event="policy_denied"}[10m])) > 20
+      for: 0m
+      labels:
+        severity: info
+      annotations:
+        summary: Keys are repeatedly requesting models or endpoints they may not use
+        description: More than 20 policy denials in 10 minutes.
+    - alert: MantleGatewayKeyRateLimited
+      expr: sum by (principal) (rate(mantle_gateway_principal_requests_total{outcome="rate_limited"}[10m])) / sum by (principal) (rate(mantle_gateway_principal_requests_total[10m])) > 0.2
+      for: 10m
+      labels:
+        severity: info
+      annotations:
+        summary: API key {{ $labels.principal }} is being rate limited
+        description: More than 20% of this key's requests have been refused by its limits for 10 minutes.
+    - alert: MantleGatewayTokenBurn
+      expr: sum by (principal) (increase(mantle_gateway_tokens_total[1h])) > 5e6
+      for: 0m
+      labels:
+        severity: info
+      annotations:
+        summary: API key {{ $labels.principal }} used more than 5M tokens in an hour
+        description: Adjust the threshold to your normal usage.
+    - alert: MantleGatewayAuditEventsDropped
+      expr: increase(mantle_gateway_audit_events_dropped_total[10m]) > 0
+      for: 0m
+      labels:
+        severity: critical
+      annotations:
+        summary: Audit events are being dropped
+        description: 'The audit log queue overflowed: the log pipeline is stalled or too slow. The audit trail has gaps.'
+    - alert: MantleGatewayLimiterStoreErrors
+      expr: increase(mantle_gateway_limiter_errors_total[5m]) > 0
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: Rate-limit store (Redis) errors
+        description: Limits are falling back to per-replica counting (or requests are refused, with RATE_LIMIT_FAIL_OPEN=false).

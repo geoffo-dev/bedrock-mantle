@@ -1,0 +1,18 @@
+# Prometheus scrape config for Mantle Gateway (needs METRICS_ENABLED=true on the gateway).
+# Used by docker-compose.monitoring.yml; copy the scrape job into your own Prometheus otherwise.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: mantle-gateway
+    metrics_path: /metrics
+    # If the gateway sets METRICS_TOKEN, give Prometheus the same value:
+    # authorization:
+    #   type: Bearer
+    #   credentials_file: /etc/prometheus/metrics-token
+    static_configs:
+      - targets: ["mantle-gateway:8080"]

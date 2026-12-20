@@ -1,0 +1,21 @@
+# For clusters running the Prometheus Operator (kube-prometheus-stack). Not part of the base
+# kustomization: apply with  kubectl apply -n mantle-gateway -f deploy/k8s/monitoring/
+# Needs METRICS_ENABLED=true on the gateway. Your Prometheus may also require a `release:` label here.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: mantle-gateway
+  labels:
+    app.kubernetes.io/name: mantle-gateway
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mantle-gateway
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      # With METRICS_TOKEN set on the gateway (same Secret as API_KEY):
+      # authorization:
+      #   type: Bearer
+      #   credentials: {name: mantle-gateway, key: METRICS_TOKEN}

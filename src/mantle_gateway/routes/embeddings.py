@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from ..auth import require_api_key
+from ..auth import require
 from ..translate.embeddings import (
     build_calls,
     embedding_family,
@@ -16,22 +16,19 @@ from ..translate.embeddings import (
     openai_response,
     parse_result,
 )
-from .common import read_json, state
+from .common import authorize_model, read_json, screen_request, state
 
 log = logging.getLogger(__name__)
-router = APIRouter(dependencies=[Depends(require_api_key)])
+router = APIRouter(dependencies=[Depends(require("embeddings"))])
 
 
 @router.post("/v1/embeddings")
 async def embeddings(request: Request):
-    settings, catalog, upstream = state(request)
+    settings, _, upstream = state(request)
     body = await read_json(request)
     name = body.get("model")
-    if not isinstance(name, str) or not name:
-        raise HTTPException(status_code=400, detail="'model' is required")
-    if not catalog.is_allowed(name):
-        raise HTTPException(status_code=404, detail=f"Model {name!r} is not enabled on this gateway")
-    model = catalog.resolve(name)
+    model = authorize_model(request, name)
+    await screen_request(request, body, "embeddings")
     family = embedding_family(model.upstream_id)
     texts = normalise_input(body.get("input"))
     calls = build_calls(
@@ -59,4 +56,5 @@ async def embeddings(request: Request):
         raise HTTPException(status_code=502, detail="Bedrock returned an unexpected number of embeddings")
     if not tokens:  # Cohere doesn't always report usage; rough estimate keeps clients happy
         tokens = sum(max(1, len(t) // 4) for t in texts)
+    request.state.ctx.merge_usage({"prompt_tokens": tokens})
     return openai_response(vectors, tokens, model.public_id, body.get("encoding_format"))

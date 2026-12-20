@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
@@ -61,6 +61,67 @@ class Settings(BaseSettings):
     # Server
     request_timeout: float = 600.0
     log_level: str = "INFO"
+    log_format: Literal["text", "json"] = "text"
+    max_body_bytes: int = 100 * 1024 * 1024  # 0 = unlimited
+    # Browser origins allowed to call /v1 directly (comma-separated, or * for any). Empty = no CORS headers.
+    cors_allow_origins: str = ""
+
+    # Optional security controls (all off by default; see README "Security controls")
+    security_config: str | None = None  # security.yaml: named keys, per-key policy, limits, DLP detectors
+    auth_fail_limit: int = 0  # failed auth attempts per client address per minute before 429 (0 = off)
+    audit_log: bool = False  # one JSON line per /v1 request on stdout
+    audit_log_content: bool = False  # also record prompt / response text (sensitive!)
+    audit_content_max_bytes: int = 16384
+    audit_user_header: str = ""  # e.g. x-openwebui-user-email: recorded as end_user in audit events
+    metrics_enabled: bool = False  # Prometheus /metrics
+    metrics_token: str = ""  # Bearer token required for /metrics when set
+    redis_url: str | None = None  # share rate-limit counters across replicas
+    rate_limit_fail_open: bool = True  # if Redis is down: per-replica limits (true) or 503 (false)
+    dlp_enabled: bool = False  # built-in pattern scanning of prompts
+    guardrail_id: str | None = None  # Bedrock guardrail ID or ARN to apply to prompts
+    guardrail_version: str = "DRAFT"
+    guardrail_fail_open: bool = False  # if ApplyGuardrail fails: let the request through (true) or 503
+    guardrail_timeout: float = 10.0
+    inspect_scope: Literal["last_user", "all"] = "last_user"
+    inspect_output: bool = False  # also inspect model output (streams: detect-only)
+
+    # Optional admin UI at /admin (README "Admin UI"): usage per key, key management, OIDC login
+    admin_ui_enabled: bool = False
+    admin_base_url: str = ""  # public URL of the gateway, e.g. https://gateway.example.com
+    oidc_issuer: str = ""  # e.g. https://keycloak.example.com/realms/main
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_scopes: str = "openid profile email"
+    oidc_admin_claim: str = "realm_access.roles"  # dotted path to a claim holding roles / groups
+    oidc_admin_value: str = "mantle-admin"  # the role / group that makes someone an admin
+    admin_session_secret: str = ""  # signs the session cookie; at least 32 characters
+    admin_session_hours: float = 8
+    usage_retention_days: int = 30
+    ui_events_max: int = 10000  # recent events kept for the activity view
+    key_refresh_seconds: float = 15  # how often replicas pick up key changes made in the UI
+    # Optional self-service portal at /portal (README "Self-service keys"): users issue their own keys
+    self_service_enabled: bool = False
+    portal_base_url: str = ""  # public URL users reach the portal on; defaults to ADMIN_BASE_URL
+    oidc_user_claim: str = ""  # claim holding the user's roles / groups; defaults to OIDC_ADMIN_CLAIM
+    oidc_user_value: str = "mantle-user"  # role / group allowed to self-serve; "*" = anyone who can sign in
+    self_service_max_keys: int = 3  # keys one person may hold
+    self_service_key_days: int = 90  # keys expire this long after issue or renewal (0 = never)
+
+    @property
+    def portal_url(self) -> str:
+        return (self.portal_base_url or self.admin_base_url).rstrip("/")
+
+    @property
+    def user_claim(self) -> str:
+        return self.oidc_user_claim or self.oidc_admin_claim
+
+    @property
+    def web_ui(self) -> bool:
+        return self.admin_ui_enabled or self.self_service_enabled
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.cors_allow_origins.split(",") if o.strip()]
 
     @property
     def api_keys(self) -> list[str]:
@@ -77,12 +138,24 @@ class Settings(BaseSettings):
         ).rstrip("/")
 
 
+class Price(BaseModel):
+    """Price per million tokens, in `ModelsFile.currency`. Cache prices default to the input price."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    input: float = Field(default=0, ge=0)
+    output: float = Field(default=0, ge=0)
+    cache_read: float | None = Field(default=None, ge=0)
+    cache_write: float | None = Field(default=None, ge=0)
+
+
 class ModelEntry(BaseModel):
     """One model in models.yaml. Every field except `id` is optional."""
 
     id: str
     alias: str | None = None
     name: str | None = None
+    price: Price | None = None  # what you pay per million tokens; enables cost estimates and budgets
     type: Literal["chat", "embedding"] = "chat"
     api: ApiKind | None = None
     base: BaseKind | None = None
@@ -103,6 +176,7 @@ class ModelEntry(BaseModel):
 
 
 class ModelsFile(BaseModel):
+    currency: str = "USD"  # label for `price` values; nothing is converted
     discovery: bool = True
     allow_list: bool = False
     hide: list[str] = Field(default_factory=list)

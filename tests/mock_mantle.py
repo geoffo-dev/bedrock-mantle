@@ -8,6 +8,8 @@ It emulates:
   POST /model/{model_id}/invoke                                     (Titan / Cohere embeddings, Claude)
   POST /model/{model_id}/invoke-with-response-stream                (Claude, AWS event stream)
 
+It also hosts a fake OpenID Connect provider at /realms/test (see tests/mock_oidc.py) for the admin UI.
+
 Every request is recorded in app.state.calls so tests can assert on what the gateway sent.
 Run standalone:  uvicorn tests.mock_mantle:app --port 9000
 """
@@ -22,6 +24,8 @@ import zlib
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+
+from tests.mock_oidc import REALM, add_oidc_routes
 
 MODELS = [
     "openai.gpt-oss-120b",
@@ -64,6 +68,8 @@ def create_mock_app() -> FastAPI:
 
     @app.middleware("http")
     async def record_and_auth(request: Request, call_next):
+        if request.url.path.startswith(REALM):  # the fake identity provider, not Bedrock
+            return await call_next(request)
         body = await request.body()
         try:
             parsed = json.loads(body) if body else None
@@ -98,6 +104,11 @@ def create_mock_app() -> FastAPI:
     async def chat(request: Request):
         body = await request.json()
         model = body.get("model")
+        if str(model).startswith("missing-"):
+            return JSONResponse(
+                status_code=404,
+                content={"error": {"message": f"Model {model} not found", "type": "not_found_error"}},
+            )
         if body.get("stream"):
 
             def gen():
@@ -201,7 +212,12 @@ def create_mock_app() -> FastAPI:
                     "type": "message_start",
                     "message": {
                         "id": "msg_mock",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [],
                         "model": model,
+                        "stop_reason": None,
+                        "stop_sequence": None,
                         "usage": {"input_tokens": 10, "output_tokens": 1},
                     },
                 },
@@ -387,6 +403,40 @@ def create_mock_app() -> FastAPI:
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 
+    # ---------------------------------------------------------------- bedrock-runtime ApplyGuardrail
+    @app.post("/guardrail/{guardrail_id}/version/{version}/apply")
+    async def apply_guardrail(guardrail_id: str, request: Request):
+        """'FORBIDDEN' in the text is blocked, 'Jane Doe' is anonymised; guardrail 'broken' fails."""
+        if guardrail_id == "broken":
+            return JSONResponse(status_code=500, content={"message": "Internal failure"})
+        body = await request.json()
+        texts = [c["text"]["text"] for c in body["content"]]
+        if any("FORBIDDEN" in t for t in texts):
+            return {
+                "action": "GUARDRAIL_INTERVENED",
+                "outputs": [{"text": "Sorry, that topic is not allowed."}],
+                "assessments": [
+                    {
+                        "topicPolicy": {
+                            "topics": [{"name": "secret-project", "type": "DENY", "action": "BLOCKED"}]
+                        }
+                    }
+                ],
+            }
+        if any("Jane Doe" in t for t in texts):
+            return {
+                "action": "GUARDRAIL_INTERVENED",
+                "outputs": [{"text": t.replace("Jane Doe", "{NAME}")} for t in texts],
+                "assessments": [
+                    {
+                        "sensitiveInformationPolicy": {
+                            "piiEntities": [{"type": "NAME", "match": "Jane Doe", "action": "ANONYMIZED"}]
+                        }
+                    }
+                ],
+            }
+        return {"action": "NONE", "outputs": [], "assessments": [{}]}
+
     # ---------------------------------------------------------------- bedrock-runtime embeddings
     @app.post("/model/{model_id:path}/invoke")
     async def invoke(model_id: str, request: Request):
@@ -413,6 +463,7 @@ def create_mock_app() -> FastAPI:
         frames = (_frame(json.loads(s.split("data: ", 1)[1])) for s in sse)
         return StreamingResponse(frames, media_type="application/vnd.amazon.eventstream")
 
+    add_oidc_routes(app)
     return app
 
 

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from mantle_gateway.config import ModelsFile, Settings
 from mantle_gateway.main import create_app
+from mantle_gateway.security import SecurityFile
 from tests.mock_mantle import create_mock_app
 
 API_KEY = "test-key"
@@ -38,17 +39,42 @@ def gateway(mock):
     """Factory: gateway(models=..., **settings) -> TestClient wired to the mock Mantle."""
     stack = contextlib.ExitStack()
 
-    def _make(models: dict | None = None, minter=None, **settings_overrides) -> TestClient:
+    def _make(
+        models: dict | None = None,
+        minter=None,
+        security: dict | None = None,
+        limiter=None,
+        redis=None,
+        **settings_overrides,
+    ) -> TestClient:
         app = create_app(
             make_settings(**settings_overrides),
             transport=httpx.ASGITransport(app=mock),
             minter=minter,
             models_file=ModelsFile.model_validate(models or {}),
+            security_file=SecurityFile.model_validate(security or {}),
+            limiter=limiter,
+            redis=redis,
         )
         return stack.enter_context(TestClient(app))
 
     yield _make
     stack.close()
+
+
+def audit_events(client) -> list[dict]:
+    """Collect the audit events of a gateway started with audit_log=True (call before making requests)."""
+    audit = client.app.state.security.audit
+    lines: list[str] = []
+    audit.write = lines.append
+
+    class Events(list):
+        def read(self) -> list[dict]:
+            audit.flush()
+            self[:] = [json.loads(line) for line in lines]
+            return self
+
+    return Events()
 
 
 def sse_events(text: str) -> list:

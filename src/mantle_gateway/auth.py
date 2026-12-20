@@ -1,42 +1,28 @@
-"""Inbound API-key checks and the outbound Bedrock bearer-token provider."""
+"""Inbound authentication dependency and the outbound Bedrock bearer-token provider."""
 
 from __future__ import annotations
 
 import asyncio
-import hmac
 import logging
 import time
 from collections.abc import Callable
 from datetime import timedelta
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from .config import Settings
 
 log = logging.getLogger(__name__)
 
 
-def extract_client_key(request: Request) -> str | None:
-    auth = request.headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip()
-    return request.headers.get("x-api-key") or request.headers.get("api-key")
+def require(endpoint: str):
+    """FastAPI dependency: authenticate the caller (`Authorization: Bearer <key>` or `x-api-key`), then
+    apply the key's endpoint policy and rate limits. See security/core.py."""
 
+    async def dependency(request: Request) -> None:
+        await request.app.state.security.authenticate(request, endpoint)
 
-async def require_api_key(request: Request) -> None:
-    """FastAPI dependency: accept `Authorization: Bearer <key>` or `x-api-key: <key>`."""
-    settings: Settings = request.app.state.settings
-    keys = settings.api_keys
-    if not keys:
-        if settings.allow_no_auth:
-            return
-        raise HTTPException(
-            status_code=500, detail="Gateway misconfigured: set API_KEY (or ALLOW_NO_AUTH=true)"
-        )
-    presented = extract_client_key(request)
-    if presented and any(hmac.compare_digest(presented.encode(), k.encode()) for k in keys):
-        return
-    raise HTTPException(status_code=401, detail="Invalid or missing API key")
+    return dependency
 
 
 class CredentialsError(RuntimeError):

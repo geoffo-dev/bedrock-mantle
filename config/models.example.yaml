@@ -10,6 +10,7 @@
 #   google.gemma-4*, xai.grok*  -> api: chat,      base: openai/v1
 #   everything else             -> api: chat,      base: v1  (plain passthrough)
 
+currency: USD          # label for the `price` values below; nothing is converted
 discovery: true        # also list models discovered from Mantle /v1/models
 allow_list: false      # true = expose ONLY the models below (discovery is then ignored)
 hide:                  # glob patterns hiding discovered models from /v1/models
@@ -21,6 +22,9 @@ models:
     name: Claude Opus 5.5
     alias: claude-opus-5-5
     default_effort: high       # used when the client sends no reasoning_effort
+    # Optional: what you pay per million tokens. Turns on cost estimates and budgets for this model.
+    # The gateway ships no prices: take them from the AWS Bedrock pricing page for your region.
+    # price: { input: 0, output: 0, cache_read: 0, cache_write: 0 }
   - id: anthropic.claude-sonnet-5-5
     name: Claude Sonnet 5.5
     alias: claude-sonnet-5-5
@@ -54,6 +58,9 @@ models:
 #                      InvokeModel, for models / eu. inference profiles Mantle lacks in the region)
 #   base               v1 | openai/v1
 #   max_tokens         default max output tokens when the client sends none
+#   price              { input, output, cache_read, cache_write } per million tokens, in `currency`.
+#                      cache_read / cache_write default to the input price. Models without a price
+#                      show no cost and do not count toward a budget.
 #   default_effort     low | medium | high | xhigh | max
 #   thinking           adaptive | budget | none            (Claude only)
 #   allow_sampling     forward temperature/top_p/top_k     (off for current Claude & GPT-5 models)

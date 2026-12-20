@@ -258,6 +258,7 @@ class ResponsesStreamTranslator:
         self.started = False
         self.done = False
         self.summary_parts = 0
+        self.usage: dict = {}
 
     def _chunk(self, delta: dict, finish: str | None = None) -> dict:
         return {
@@ -385,6 +386,7 @@ class ResponsesStreamTranslator:
         if self.done:
             return []
         self.done = True
+        self.usage = usage or {}
         out = [*self._close_think(), self._chunk({}, finish)]
         if self.include_usage:
             out.append(
