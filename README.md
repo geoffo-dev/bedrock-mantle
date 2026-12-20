@@ -425,6 +425,24 @@ Layout: `src/mantle_gateway/`
 - `security/`: optional controls (identity and policy, limits, inspection, audit log, metrics).
 - `upstream.py`: HTTP client, retries, error mapping.
 
+### Releases
+
+Releases are cut automatically by [python-semantic-release](https://python-semantic-release.readthedocs.io) in CI. On every push to `main`, once the tests pass, the commits since the last tag decide the next version:
+
+| Commit message starts with | Release |
+|---|---|
+| `fix:` or `perf:` | Patch (0.4.0 → 0.4.1) |
+| `feat:` | Minor (0.4.0 → 0.5.0) |
+| `feat!:`, `fix!:`, or a `BREAKING CHANGE:` footer | Minor while the version is 0.x; major from 1.0.0 |
+| `docs:`, `chore:`, `ci:`, `test:`, `refactor:`, `style:`, `build:` | None |
+
+When there is something to release, the job updates the version (`pyproject.toml`, `__init__.py`, `uv.lock`) and `CHANGELOG.md`, commits that as `chore(release): x.y.z`, tags `vX.Y.Z`, creates the GitHub release, and the image is pushed as `X.Y.Z` and `X.Y` as well as `latest`.
+
+- Write commits as [Conventional Commits](https://www.conventionalcommits.org). A commit that does not follow the format is ignored: it triggers no release and is left out of the changelog. With squash merges it is the pull request title that counts.
+- Do not edit the version or `CHANGELOG.md` by hand, and do not push `v*` tags for normal releases.
+- Going to 1.0.0 is a deliberate step: set `major_on_zero = true` in `pyproject.toml` (or run `semantic-release version --major` once).
+- To preview the next version locally: `uvx python-semantic-release==10.7.0 --noop version --print` on `main`.
+
 ## Limitations
 
 - Model IDs and per-model quirks change often. Defaults are pattern-based. Override per model in `models.yaml` (`api`, `base`, `thinking`, `allow_sampling`, `forced_tool_choice`, `max_tokens`).
