@@ -15,6 +15,9 @@ defaults:                      # applied to every key (including API_KEY keys) u
     requests_per_minute: 120
     tokens_per_minute: 400000  # input + output tokens, checked before each request
     concurrent: 8              # in-flight requests (counted per replica)
+  # controls: {output: true}   # content controls: dlp, guardrail, output (README "Content inspection").
+  #                            # Each is on wherever its engine is configured, unless set to false here,
+  #                            # in a tier or on a key. `output` defaults to INSPECT_OUTPUT.
 
 keys:
   - id: open-webui             # appears as "principal" in audit events and metrics
@@ -27,13 +30,14 @@ keys:
     key_sha256: "1111111111111111111111111111111111111111111111111111111111111111"
     endpoints: [messages]
     max_tokens: 8000
-    inspect: false             # exempt from content inspection
+    controls: {dlp: false}     # no secret scanning for this key; a guardrail, if configured, still applies
     # disabled: true           # revoke without deleting the entry
 
 # tiers:                       # named allowances, for self-service keys (README "Self-service keys")
 #   - name: power-user
 #     groups: [mantle-power]   # roles / groups from the identity provider; first matching tier wins
 #     limits: {requests_per_minute: 300, tokens_per_day: 20000000}
+#     controls: {guardrail: false}
 #   - name: standard           # no groups = everyone else
 #     limits: {requests_per_minute: 60, tokens_per_day: 2000000, budget_per_month: 50}
 #       budget_per_month: estimated spend per UTC calendar month, per person for self-service keys.

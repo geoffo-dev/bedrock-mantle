@@ -180,3 +180,8 @@ dialog h2 { font-size: 16px; }
 td .tag { margin-left: 6px; }
 main > .card + .card, main > .card + .head { margin-top: 16px; }
 .tag { white-space: nowrap; }
+fieldset.controls { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px 12px; margin: 0 0 14px; }
+fieldset.controls legend { font-size: 13px; color: var(--text-secondary); padding: 0 4px; }
+.cols.three { grid-template-columns: repeat(3, 1fr); }
+td.own { max-width: 230px; }
+td.own small { display: block; margin-top: 2px; }

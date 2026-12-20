@@ -356,6 +356,7 @@ def test_key_lifecycle(gateway, mock, server):
             "budget_per_month": None,
         },
         "inspect": None,
+        "controls": {"dlp": None, "guardrail": None, "output": None},
         "source": "managed",
         "expired": False,
         "last_used": 0,

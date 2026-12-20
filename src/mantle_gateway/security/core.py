@@ -109,7 +109,16 @@ class Security:
 
     @property
     def want_output_text(self) -> bool:
-        return self.capture or (self.settings.inspect_output and self.inspecting)
+        """Whether any request's output text may be needed (so streams should keep it)."""
+        wanted = self.settings.inspect_output or self.identity.any_output
+        return self.capture or (wanted and self.inspecting)
+
+    def output_inspected(self, ctx: RequestContext) -> bool:
+        """Whether this caller's model output is inspected (a key, person or tier can turn it on or off)."""
+        if not self.inspecting:
+            return False
+        chosen = ctx.principal.policy.output if ctx.principal else None
+        return self.settings.inspect_output if chosen is None else chosen
 
     # ------------------------------------------------------------------ authentication and limits
     async def authenticate(self, request: Request, endpoint: str) -> None:
@@ -186,10 +195,13 @@ class Security:
     async def _inspect(self, ctx: RequestContext, refs: list[Ref], where: str, enforce: bool = True) -> None:
         """Run DLP then the guardrail over the referenced texts. Raises (after recording) on a block."""
         refs = [(c, k) for c, k in refs if isinstance(c[k], str) and c[k]]
-        if not refs or not self.inspecting or (ctx.principal and not ctx.principal.policy.inspect):
+        policy = ctx.principal.policy if ctx.principal else None
+        use_dlp = self.dlp is not None and (policy is None or policy.dlp)
+        use_guardrail = self.guardrail is not None and (policy is None or policy.guardrail)
+        if not refs or not (use_dlp or use_guardrail):
             return
         noun = "Request" if where == "input" else "Response"
-        if self.dlp:
+        if use_dlp:
             size = sum(len(c[k]) for c, k in refs)
             if size > _THREAD_SCAN_CHARS:
                 findings, blocked = await asyncio.to_thread(self._dlp_scan, refs, where, enforce)
@@ -201,7 +213,7 @@ class Security:
                 raise deny(
                     ctx, BLOCK_STATUS, "inspection_blocked", f"{noun} blocked by content policy ({names})"
                 )
-        if self.guardrail:
+        if use_guardrail:
             try:
                 verdict = await self.guardrail.apply(
                     [c[k] for c, k in refs], "INPUT" if where == "input" else "OUTPUT"
@@ -253,7 +265,7 @@ class Security:
             return data
         refs = response_refs(data)
         try:
-            if self.settings.inspect_output:
+            if self.output_inspected(ctx):
                 await self._inspect(ctx, refs, "output")
         finally:
             if self.capture:
@@ -266,7 +278,7 @@ class Security:
             return
         holder = {"text": text}
         try:
-            if self.settings.inspect_output:
+            if self.output_inspected(ctx):
                 await self._inspect(ctx, [(holder, "text")], "output", enforce=False)
         finally:
             if self.capture:

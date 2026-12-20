@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
 from ..config import Settings
-from ..security.config import KeyEntry
+from ..security.config import KeyEntry, PolicyFields
 from ..security.core import Security
 from ..security.identity import hash_key, user_bucket
 from .site import Site, body_of, who
@@ -30,6 +30,7 @@ _EDITABLE = (
     "max_tokens",
     "limits",
     "inspect",
+    "controls",
     "expires_at",
     "disabled",
     "tier",
@@ -83,6 +84,12 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
                 "self_service": settings.self_service_enabled,
                 "currency": security.currency,
                 "priced": security.priced,
+                # Which content controls this gateway can apply, and whether output is inspected by default.
+                "controls": {
+                    "dlp": security.dlp is not None,
+                    "guardrail": bool(settings.guardrail_id),
+                    "output": settings.inspect_output,
+                },
             }
         )
 
@@ -146,7 +153,13 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
                 "manageable": security.keys is not None,
                 "defaults": {"limits": defaults.limits.model_dump(), "max_tokens": defaults.max_tokens},
                 "tiers": [
-                    {"name": t.name, "groups": t.groups, "limits": t.limits.model_dump()}
+                    {
+                        "name": t.name,
+                        "groups": t.groups,
+                        "limits": t.limits.model_dump(),
+                        "controls": t.controls.model_dump(),
+                        "inspect": t.inspect,
+                    }
                     for t in identity.tiers.values()
                 ],
             }
@@ -269,8 +282,40 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
             )
         for user, person in people.items():
             person["blocked"] = identity.blocked_users.get(user)
+            own = identity.user_policies.get(user)
+            person["policy"] = own.model_dump(mode="json") if own is not None else None
+            tier = person["tier"] if person["tier"] in identity.tiers else None
+            # What applies to this person before any per-key setting: overrides, tier, then defaults.
+            person["effective"] = identity.person_policy(user, tier).model_dump(mode="json")
         rows = sorted(people.values(), key=lambda p: (p["owner"] or p["user"]).lower())
         return json({"users": rows, "manageable": security.keys is not None})
+
+    @router.put("/api/users/policy")
+    async def set_user_policy(request: Request, session: dict = Depends(admin)):
+        """Give one person their own limits or content controls (or clear them with policy: null)."""
+        keys = store()
+        await keys.refresh()
+        data = await body_of(request)
+        user, wanted = data.get("user"), data.get("policy")
+        if not isinstance(user, str) or not user or not (wanted is None or isinstance(wanted, dict)):
+            raise HTTPException(status_code=400, detail="Body must be {user: string, policy: object or null}")
+        owned = security.identity.keys_of(user)
+        if not owned and user not in security.identity.user_policies:
+            raise HTTPException(status_code=404, detail="No self-service keys belong to that person")
+        policy = None
+        if wanted is not None:
+            try:
+                policy = PolicyFields.model_validate(wanted)
+            except ValidationError as exc:
+                problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+                raise HTTPException(status_code=400, detail=problems) from exc
+            if policy == PolicyFields():  # nothing set: the same as clearing
+                policy = None
+        await keys.set_user_policy(user, policy)
+        label = (owned[0].owner if owned else None) or user
+        changed = ", ".join(sorted(policy.model_dump(exclude_defaults=True))) if policy else "cleared"
+        site.event(request, "action", who(session), action="set_user_policy", detail=f"{label}: {changed}")
+        return json({"user": user, "policy": policy.model_dump(mode="json") if policy else None})
 
     @router.post("/api/users/block")
     async def block_user(request: Request, session: dict = Depends(admin)):

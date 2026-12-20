@@ -25,7 +25,13 @@ class Policy:
     endpoints: frozenset[str] | None = None
     max_tokens: int | None = None
     limits: Limits = field(default_factory=Limits)
-    inspect: bool = True
+    dlp: bool = True  # scan with the DLP patterns, when the gateway has DLP on
+    guardrail: bool = True  # apply the Bedrock guardrail, when the gateway has one
+    output: bool | None = None  # inspect model output too; None = the gateway's INSPECT_OUTPUT
+
+    @property
+    def inspect(self) -> bool:
+        return self.dlp or self.guardrail
 
     def allows_endpoint(self, endpoint: str) -> bool:
         return self.endpoints is None or endpoint in self.endpoints
@@ -60,6 +66,7 @@ def inherit(own: PolicyFields, base: PolicyFields) -> PolicyFields:
         max_tokens=own.max_tokens if own.max_tokens is not None else base.max_tokens,
         limits=own.limits.merged(base.limits),
         inspect=own.inspect if own.inspect is not None else base.inspect,
+        controls=own.controls.merged(base.controls),
     )
 
 
@@ -67,12 +74,16 @@ def _policy(own: PolicyFields, defaults: PolicyFields) -> Policy:
     models = own.models if own.models is not None else defaults.models
     endpoints = own.endpoints if own.endpoints is not None else defaults.endpoints
     inspect = own.inspect if own.inspect is not None else defaults.inspect
+    controls = own.controls.merged(defaults.controls)
+    exempt = inspect is False  # the older all-or-nothing switch still wins
     return Policy(
         models=tuple(models) if models is not None else None,
         endpoints=frozenset(endpoints) if endpoints is not None else None,
         max_tokens=own.max_tokens if own.max_tokens is not None else defaults.max_tokens,
         limits=own.limits.merged(defaults.limits),
-        inspect=True if inspect is None else inspect,
+        dlp=not exempt and controls.dlp is not False,
+        guardrail=not exempt and controls.guardrail is not False,
+        output=False if exempt else controls.output,
     )
 
 
@@ -100,6 +111,7 @@ class IdentityStore:
                 raise ValueError(f"Duplicate tier {tier.name!r} in security config")
             self.tiers[tier.name] = tier
         self.blocked_users: dict[str, dict] = {}
+        self.user_policies: dict[str, PolicyFields] = {}  # per-person overrides set by admins
         default = _policy(PolicyFields(), sec.defaults)
         self._file: dict[str, tuple[Principal, float | None]] = {
             hash_key(k): (Principal("default", default), None) for k in settings.api_keys
@@ -122,6 +134,7 @@ class IdentityStore:
     def _refresh_flags(self) -> None:
         principals = [p for p, _ in (*self._file.values(), *self._managed.values())]
         self.any_limits = any(p.policy.limits.any for p in [*principals, self.anonymous])
+        self.any_output = any(p.policy.output for p in [*principals, self.anonymous])
 
     def base_policy(self, tier: str | None) -> PolicyFields:
         """The policy a key starts from: its tier over the defaults, or just the defaults."""
@@ -136,8 +149,14 @@ class IdentityStore:
             entry if entry.tier in (None, *self.tiers) else entry.model_copy(update={"tier": None})
         )
 
+    def person_policy(self, user: str | None, tier: str | None) -> PolicyFields:
+        """What a person's keys start from: their own overrides, over their tier, over the defaults."""
+        base = self.base_policy(tier)
+        own = self.user_policies.get(user) if user else None
+        return inherit(own, base) if own is not None else base
+
     def _principal(self, entry: KeyEntry) -> Principal:
-        policy = _policy(entry, self.base_policy(entry.tier))
+        policy = _policy(entry, self.person_policy(entry.user, entry.tier))
         return Principal(entry.id, policy, user_bucket(entry.user) if entry.user else "")
 
     def tier_for(self, values: set[str]) -> str | None:
@@ -154,12 +173,18 @@ class IdentityStore:
     def named(self) -> list[str]:
         return [*self.file_entries, *self.managed_entries]
 
-    def set_managed(self, entries: list[KeyEntry], blocked: dict[str, dict] | None = None) -> None:
+    def set_managed(
+        self,
+        entries: list[KeyEntry],
+        blocked: dict[str, dict] | None = None,
+        user_policies: dict[str, PolicyFields] | None = None,
+    ) -> None:
         """Replace the UI-managed keys. An id that collides with a file key is ignored (the file wins).
 
         Keys of a blocked person, and keys whose tier no longer exists, are kept in the list but refused.
         """
         blocked = blocked or {}
+        self.user_policies = dict(user_policies or {})
         usable = {e.id: e for e in entries if e.id not in self.file_entries and e.id not in self.RESERVED}
         managed = {}
         for e in usable.values():

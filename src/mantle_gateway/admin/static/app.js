@@ -68,6 +68,77 @@ function modelTable(rows) {
   ], rows, "No requests in this period.");
 }
 
+// Three selects (Inherit / On / Off), shared by the key form and the per-person form.
+function controlInputs(policy) {
+  const current = (policy && policy.controls) || {};
+  const exempt = !!policy && policy.inspect === false;
+  const available = state.me.controls || {};
+  const selects = Object.fromEntries(CONTROLS.map(([name]) => {
+    const value = exempt ? false : current[name];
+    return [name, h("select", { name: `control_${name}` },
+      h("option", { value: "", selected: value == null }, "Inherit"),
+      h("option", { value: "on", selected: value === true }, "On"),
+      h("option", { value: "off", selected: value === false }, "Off"))];
+  }));
+  const hint = (name) => (name === "output"
+    ? (available.dlp || available.guardrail ? `Gateway default: ${available.output ? "on" : "off"}` : "Needs DLP or a guardrail on this gateway")
+    : available[name] ? "Enabled on this gateway" : "Not enabled on this gateway: has no effect");
+  return {
+    value: () => Object.fromEntries(CONTROLS.map(([name]) => [name, selects[name].value === "" ? null : selects[name].value === "on"])),
+    node: (text) => h("fieldset", { class: "controls" }, h("legend", null, "Content controls"),
+      h("div", { class: "cols three" }, CONTROLS.map(([name, label]) => h("label", { class: "field" }, h("span", null, label), selects[name], h("small", null, hint(name))))),
+      text ? h("small", null, text) : null),
+  };
+}
+
+function editPerson(person) {
+  const own = person.policy || {};
+  const base = person.effective || {};
+  const error = h("div", { class: "error", role: "alert", hidden: true });
+  const field = (label, control, hint) => h("label", { class: "field" }, h("span", null, label), control, hint ? h("small", null, hint) : null);
+  const number = (input) => (input.value === "" ? null : Number(input.value));
+  const inherited = (value) => (value != null ? `Now: ${full.format(value)}` : "Now: no limit");
+  const limits = Object.fromEntries(LIMITS.map(([name]) => [name, h("input", {
+    type: "number", min: 1, placeholder: "Inherit", value: own.limits && own.limits[name] != null ? own.limits[name] : "",
+  })]));
+  const budget = h("input", { type: "number", min: 0, step: "any", placeholder: "Inherit",
+    value: own.limits && own.limits.budget_per_month != null ? own.limits.budget_per_month : "" });
+  const maxTokens = h("input", { type: "number", min: 1, placeholder: "Inherit", value: own.max_tokens != null ? own.max_tokens : "" });
+  const controls = controlInputs(own);
+  const save = async (policy) => {
+    try {
+      await api("/users/policy", { method: "PUT", body: { user: person.user, policy } });
+      dialog.close();
+      route();
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+    }
+  };
+  const submit = (ev) => {
+    ev.preventDefault();
+    save({
+      limits: { ...Object.fromEntries(LIMITS.map(([name]) => [name, number(limits[name])])), budget_per_month: number(budget) },
+      max_tokens: number(maxTokens),
+      controls: controls.value(),
+    });
+  };
+  dialog.onclose = null;
+  dialog.replaceChildren(h("form", { onsubmit: submit },
+    h("h2", null, `Limits and controls for ${person.owner || person.user}`), error,
+    h("p", { class: "muted" }, `Applies to all of this person's keys, over their tier${person.tier ? ` (${person.tier})` : ""} and the defaults. Leave a field empty to inherit.`),
+    h("div", { class: "cols" }, LIMITS.map(([name, label]) => field(label, limits[name], inherited((base.limits || {})[name])))),
+    h("div", { class: "cols" },
+      field(`Budget / month (${state.me.currency})`, budget, (base.limits || {}).budget_per_month != null ? `Now: ${money(base.limits.budget_per_month)}` : "Now: no budget"),
+      field("Max output tokens per request", maxTokens, inherited(base.max_tokens))),
+    controls.node(),
+    h("div", { class: "buttons" },
+      person.policy ? h("button", { type: "button", class: "ghost", onclick: () => confirm("Remove this person's overrides? Their tier and the defaults apply again.") && save(null) }, "Clear overrides") : null,
+      h("button", { type: "button", onclick: () => dialog.close() }, "Cancel"),
+      h("button", { class: "primary", type: "submit" }, "Save"))));
+  dialog.showModal();
+}
+
 async function keys() {
   const [list, usage] = await Promise.all([api("/keys"), api(`/overview?range=${state.range}`)]);
   const used = Object.fromEntries(usage.keys.map((k) => [k.principal, k]));
@@ -130,7 +201,7 @@ function keyForm(key) {
   const models = h("input", { name: "models", value: key && key.models ? key.models.join(", ") : "", autocomplete: "off" });
   const maxTokens = h("input", { name: "max_tokens", type: "number", min: 1, value: key && key.max_tokens != null ? key.max_tokens : "" });
   const expires = h("input", { name: "expires_at", type: "date", value: key && key.expires_at ? key.expires_at.slice(0, 10) : "" });
-  const inspect = h("input", { type: "checkbox", checked: !(key && key.inspect === false) });
+  const controls = controlInputs(key);
   const restrict = key && key.endpoints;
   const endpoints = ENDPOINTS.map((name) => h("input", { type: "checkbox", value: name, checked: !restrict || restrict.includes(name) }));
   const limits = Object.fromEntries(LIMITS.map(([name]) => [name, h("input", {
@@ -154,7 +225,8 @@ function keyForm(key) {
       endpoints: chosen.length === ENDPOINTS.length ? null : chosen,
       max_tokens: number(maxTokens),
       expires_at: expires.value ? `${expires.value}T23:59:59Z` : null,
-      inspect: inspect.checked,
+      inspect: null, // the older all-or-nothing switch is folded into the three controls
+      controls: controls.value(),
       tier: tier.value || null,
       limits: { ...Object.fromEntries(LIMITS.map(([name]) => [name, number(limits[name])])), budget_per_month: number(budget) },
     };
@@ -192,7 +264,7 @@ function keyForm(key) {
     h("div", { class: "cols" },
       field("Max output tokens per request", maxTokens),
       field("Expires", expires, "End of this day, UTC. Empty means never.")),
-    h("label", { class: "checks" }, h("label", null, inspect, "Apply content inspection to this key")),
+    controls.node("Leave a control on Inherit to follow the key's tier and the gateway defaults."),
     h("div", { class: "buttons" },
       h("button", { type: "button", onclick: () => dialog.close() }, "Cancel"),
       h("button", { class: "primary", type: "submit" }, key ? "Save" : "Create key"))));
@@ -241,6 +313,7 @@ async function keyDetail(id) {
     key.endpoints ? `Endpoints: ${key.endpoints.join(", ")}` : null,
     key.user ? "Self-service key" : null, key.tier ? `Tier: ${key.tier}` : null,
     key.source !== "env" ? `Limits: ${limitsText(key.limits)}` : null,
+    controlsText(key) ? `Controls: ${controlsText(key)}` : null,
     data.budget ? `Budget: ${budgetText(data.budget)}${data.budget.shared ? " (across all of this person's keys)" : ""}` : null,
     key.expires_at ? `Expires ${when(key.expires_at)}` : null, `Last used: ${ago(key.last_used).toLowerCase()}`,
   ].filter(Boolean).join(" · ") : "This key no longer exists; its history is kept until it ages out.";
@@ -307,7 +380,10 @@ async function people() {
   const columns = [
     { title: "Person", cell: (p) => (p.owner ? h("a", { href: `#/activity?q=${encodeURIComponent(p.owner)}`, title: "Show their activity" }, p.owner) : p.user) },
     { title: "Status", cell: (p) => (p.blocked ? h("span", { class: "pill serious", title: `Blocked by ${p.blocked.by || "an admin"}` }, "Blocked") : h("span", { class: "pill good" }, "Active")) },
-    { title: "Tier", cell: (p) => p.tier || h("span", { class: "muted" }, "Defaults") },
+    { title: "Tier and own settings", cls: "own", cell: (p) => [
+      h("div", null, p.tier || h("span", { class: "muted" }, "Defaults")),
+      p.policy ? h("small", { class: "muted" }, "Own: ", [limitsText(p.policy.limits) === "Defaults" ? null : limitsText(p.policy.limits),
+        p.policy.max_tokens != null ? `${compact(p.policy.max_tokens)} max output tokens` : null, controlsText(p.policy)].filter(Boolean).join(", ")) : null] },
     { title: "Keys", cls: "detail", cell: (p) => p.keys.flatMap((k, i) => [i ? ", " : null, h("a", { href: `#/keys/${encodeURIComponent(k.id)}` }, k.id)]) },
     { title: "Last used", cls: "nowrap", cell: (p) => ago(p.last_used) },
     { title: "Requests", cls: "num", cell: (p) => full.format(p.requests) },
@@ -315,8 +391,9 @@ async function people() {
     spendColumn(),
     priced() ? { title: "Budget this month", cls: "nowrap", cell: (p) => (p.budget ? budgetCell(p.budget) : h("span", { class: "muted" }, "None")) } : null,
     { title: "Rate limited", cls: "num", cell: (p) => full.format(p.rate_limited) },
-    { title: "", cell: (p) => (data.manageable
-      ? h("button", { class: "small", type: "button", onclick: () => block(p, !p.blocked) }, p.blocked ? "Unblock" : "Block") : null) },
+    { title: "", cell: (p) => (data.manageable ? h("div", { class: "actions" },
+      h("button", { class: "small", type: "button", title: "Give this person their own limits or content controls", onclick: () => editPerson(p) }, "Edit"),
+      h("button", { class: "small", type: "button", onclick: () => block(p, !p.blocked) }, p.blocked ? "Unblock" : "Block")) : null) },
   ];
   return [
     h("div", { class: "head" }, h("h1", null, "People"), rangeControl(route)),
@@ -332,7 +409,7 @@ async function route() {
   const [path, query] = (location.hash.slice(1) || "/overview").split("?");
   const parts = path.split("/").filter(Boolean);
   const section = parts[0] || "overview";
-  view.classList.toggle("wide", section === "activity"); // its table has the most columns
+  view.classList.toggle("wide", section === "activity" || section === "people"); // its table has the most columns
   for (const link of document.querySelectorAll("#nav a")) {
     if (link.getAttribute("href") === `#/${section}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");

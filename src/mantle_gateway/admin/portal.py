@@ -87,7 +87,8 @@ def build_router(settings: Settings, security: Security) -> APIRouter:
     @router.get("/api/me")
     async def me(session: dict = Depends(signed_in)):
         tier = tier_of(session)
-        policy = _policy(KeyEntry(id="x", key_sha256="0" * 64), identity.base_policy(tier))
+        base = identity.person_policy(session["sub"], tier)  # an admin may have given this person more
+        policy = _policy(KeyEntry(id="x", key_sha256="0" * 64), base)
         budget = None
         if policy.limits.budget_per_month is not None:
             spent = await security.limiter.spent(user_bucket(session["sub"]))

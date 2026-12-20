@@ -300,6 +300,19 @@ function limitsText(limits) {
   return parts.length ? parts.join(", ") : "Defaults";
 }
 
+// Content controls: each can be left to inherit, or switched on or off for a key, a person or a tier.
+const CONTROLS = [
+  ["dlp", "Secret and card scanning (DLP)"],
+  ["guardrail", "Bedrock guardrail"],
+  ["output", "Inspect model output"],
+];
+function controlsText(policy) {
+  if (policy && policy.inspect === false) return "all inspection off";
+  const set = (policy && policy.controls) || {};
+  return CONTROLS.filter(([key]) => set[key] != null)
+    .map(([key, label]) => `${label.replace(/ \(.*/, "").toLowerCase()} ${set[key] ? "on" : "off"}`).join(", ");
+}
+
 function keyStatus(key) {
   if (key.disabled) return h("span", { class: "pill serious" }, "Disabled");
   if (key.expired) return h("span", { class: "pill warning" }, "Expired");

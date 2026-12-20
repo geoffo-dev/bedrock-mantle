@@ -178,6 +178,23 @@ These figures are estimates. They cover tokens only (not Guardrails, provisioned
 - `INSPECT_OUTPUT=true` also inspects model output. Non-streaming responses can be blocked or redacted. A stream has already been sent by the time it can be judged, so findings on streams are recorded in the audit log and metrics but not enforced.
 - Images, documents and tool-call arguments are not inspected.
 
+**Who is inspected.** With an engine configured, every key is inspected unless told otherwise. `controls` switches each one on or off in `defaults`, a tier or a key:
+
+```yaml
+defaults:
+  controls: {output: true}          # same as INSPECT_OUTPUT=true, but can differ per key
+tiers:
+  - name: engineering
+    groups: [mantle-eng]
+    controls: {guardrail: false}    # DLP still applies
+keys:
+  - id: batch-import
+    key_sha256: "…"
+    controls: {dlp: false, guardrail: false}
+```
+
+The three controls are `dlp`, `guardrail` and `output`. A control left out is inherited; the first setting found wins, looking at the key, then the person (set in the admin UI), then the tier, then `defaults`, then the gateway settings above. `controls` chooses who an engine applies to and cannot start one: `dlp: true` does nothing without `DLP_ENABLED`, nor `guardrail: true` without `GUARDRAIL_ID`. The older `inspect: false` still exempts a key from all three.
+
 ### Audit log
 
 ```json
@@ -275,7 +292,7 @@ That adds Prometheus (`localhost:9090`), Grafana (`localhost:3001`, `admin` / `a
 
 **Data.** With `REDIS_URL` set, usage is shared by all replicas: hourly totals kept for `USAGE_RETENTION_DAYS`, plus the last `UI_EVENTS_MAX` events. Each replica batches its writes every 5 seconds, so Redis load does not grow with traffic (a replica that dies loses up to 5 seconds of statistics). Prompts and responses are never stored there, even with `AUDIT_LOG_CONTENT=true`. Without Redis the dashboard shows only the replica that served the page, since its last restart, and keys cannot be managed.
 
-**Keys.** Keys created in the UI live in Redis as SHA-256 hashes; the key itself is shown once. They take the same policy fields as `security.yaml`, plus an owner, a note and an expiry date. Changes reach other replicas within `KEY_REFRESH_SECONDS`. Keys from `security.yaml` and `API_KEY` are listed read-only. Managed keys are loaded whenever `REDIS_URL` is set, even if the UI is later turned off; delete them first if you want them gone.
+**Keys.** Keys created in the UI live in Redis as SHA-256 hashes; the key itself is shown once. They take the same policy fields as `security.yaml`, plus an owner, a note and an expiry date, so an admin can raise one key's limits or budget, or switch DLP, the guardrail or output inspection on or off for it, at any time. Changes reach other replicas within `KEY_REFRESH_SECONDS`. Keys from `security.yaml` and `API_KEY` are listed read-only. Managed keys are loaded whenever `REDIS_URL` is set, even if the UI is later turned off; delete them first if you want them gone.
 
 **Sign-in.** OpenID Connect authorization-code flow with PKCE. The ID token's signature, issuer, audience, expiry and nonce are checked against the provider's keys. The user is an admin when the claim at `OIDC_ADMIN_CLAIM` (a dotted path) contains `OIDC_ADMIN_VALUE`; the claim is looked for in the ID token, then the access token, then userinfo. The session is a signed, `HttpOnly` cookie limited to `/admin` and lasting `ADMIN_SESSION_HOURS`; it cannot be revoked earlier except by changing `ADMIN_SESSION_SECRET`, which signs everyone out. API keys never open `/admin`, and an admin session never opens `/v1`. Sign-ins, refusals and every key change are written to the audit log (`admin_login`, `admin_denied`, `admin_action`; and `portal_login`, `portal_denied`, `portal_action` for the key portal).
 
@@ -333,9 +350,11 @@ tiers:
     limits: {requests_per_minute: 60, tokens_per_minute: 200000, tokens_per_day: 2000000, concurrent: 4}
 ```
 
-A tier takes the same fields as a key (`models`, `endpoints`, `max_tokens`, `limits`, `inspect`). Admin-made keys can use one too (`tier: standard`, or the Tier field in the admin UI); those keep a separate allowance per key.
+A tier takes the same fields as a key (`models`, `endpoints`, `max_tokens`, `limits`, `controls`). Admin-made keys can use one too (`tier: standard`, or the Tier field in the admin UI); those keep a separate allowance per key.
 
 In the admin UI, self-service keys appear in **Keys** like any other, and **People** lists each person with their tier, keys and usage ([screenshot](docs/img/admin-people.png)). **Block** refuses all of a person's keys within `KEY_REFRESH_SECONDS` and stops them creating more, until unblocked. Use it for leavers and misuse: removing someone from the identity provider does not by itself revoke keys they already hold (they simply cannot renew them).
+
+**Edit** on a person gives them their own limits, monthly budget, output-token cap and [content controls](#content-inspection), without touching the tier or a restart. The settings apply across all of that person's keys, win over their tier, and stay until cleared, including through key rotation and changes of group. A setting on a single key (in **Keys**) wins over the person's. Each change is recorded as an `admin_action` audit event.
 
 Setup, on top of the admin UI's:
 

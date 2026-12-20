@@ -8,12 +8,13 @@ from __future__ import annotations
 import json
 import logging
 
-from .config import KeyEntry
+from .config import KeyEntry, PolicyFields
 from .identity import IdentityStore
 
 log = logging.getLogger(__name__)
 
 KEYS, VERSION, BLOCKED = "mgw:keys", "mgw:keys:version", "mgw:users:blocked"
+POLICIES = "mgw:users:policy"
 
 
 class KeyStore:
@@ -41,7 +42,13 @@ class KeyStore:
                         blocked[user] = json.loads(value)
                     except ValueError:
                         blocked[user] = {}
-                self._identity.set_managed(entries, blocked)
+                policies = {}
+                for user, value in (await self._redis.hgetall(POLICIES)).items():
+                    try:
+                        policies[user] = PolicyFields.model_validate_json(value)
+                    except ValueError as exc:
+                        log.warning("Ignoring invalid stored policy for %r: %s", user, exc)
+                self._identity.set_managed(entries, blocked, policies)
                 self._seen = version
             self.available = True
         except Exception as exc:  # noqa: BLE001 - keep serving with the keys already loaded
@@ -57,6 +64,15 @@ class KeyStore:
 
     async def delete(self, key_id: str) -> None:
         await self._redis.hdel(KEYS, key_id)
+        await self._redis.incr(VERSION)
+        await self.refresh(force=True)
+
+    async def set_user_policy(self, user: str, policy: PolicyFields | None) -> None:
+        """Set (or with None, clear) one person's overrides; they apply to all their self-service keys."""
+        if policy is None:
+            await self._redis.hdel(POLICIES, user)
+        else:
+            await self._redis.hset(POLICIES, user, policy.model_dump_json(exclude_none=True))
         await self._redis.incr(VERSION)
         await self.refresh(force=True)
 

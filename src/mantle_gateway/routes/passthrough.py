@@ -48,7 +48,7 @@ async def _proxy(
             data = None
         if data is not None:
             data = await security.finish_json(ctx, data)
-            if security.settings.inspect_output and security.inspecting:  # may have been redacted
+            if security.output_inspected(ctx):  # may have been redacted
                 content = json.dumps(data, ensure_ascii=False).encode()
     return Response(content=content, status_code=resp.status_code, media_type=media_type, headers=out_headers)
 

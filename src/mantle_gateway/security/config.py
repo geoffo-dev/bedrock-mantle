@@ -39,12 +39,30 @@ class Limits(_Strict):
         return any(v is not None for v in self.model_dump().values())
 
 
+class Controls(_Strict):
+    """Which content controls apply. None = inherit.
+
+    The first that says on or off wins: the key, its person, the tier, `defaults`, the gateway setting.
+
+    A control can only run if its engine is configured: `dlp` needs DLP_ENABLED, `guardrail` needs
+    GUARDRAIL_ID. `output` also inspects model output with whichever of those apply.
+    """
+
+    dlp: bool | None = None
+    guardrail: bool | None = None
+    output: bool | None = None  # default: INSPECT_OUTPUT
+
+    def merged(self, base: Controls) -> Controls:
+        return Controls(**{**base.model_dump(), **self.model_dump(exclude_none=True)})
+
+
 class PolicyFields(_Strict):
     models: list[str] | None = None  # glob patterns; None = any model the gateway serves
     endpoints: list[Endpoint] | None = None  # None = all
     max_tokens: int | None = None  # cap on requested output tokens
     limits: Limits = Field(default_factory=Limits)
-    inspect: bool | None = None  # False exempts the key from content inspection
+    inspect: bool | None = None  # False exempts the key from all content inspection
+    controls: Controls = Field(default_factory=Controls)  # finer-grained: one control at a time
 
 
 class KeyEntry(PolicyFields):

@@ -173,6 +173,8 @@ tiers:
 
 End the list with a tier that has no `groups`; someone who matches no tier gets the file's `defaults`.
 
+A tier can also switch content controls on or off for its people (`controls: {guardrail: false}`), and an admin can give one person or one key different limits or controls from the UI without a restart. See [Content inspection](../README.md#content-inspection) and [Self-service keys](../README.md#self-service-keys).
+
 **On the gateway**
 
 ```bash
