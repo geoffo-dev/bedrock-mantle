@@ -50,3 +50,17 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 ignore = ["B008"]
+
+# Releases: the CI `release` job runs python-semantic-release on every push to main (README "Releases").
+[tool.semantic_release]
+version_toml = ["pyproject.toml:project.version"]
+version_variables = ["src/mantle_gateway/__init__.py:__version__"]
+build_command = "uv lock"            # keep uv.lock's own version entry in step; CI installs with --frozen
+assets = ["uv.lock"]
+tag_format = "v{version}"
+commit_message = "chore(release): {version}"
+allow_zero_version = true
+major_on_zero = false                # while on 0.x a breaking change bumps the minor; 1.0.0 is a deliberate step
+
+[tool.semantic_release.branches.main]
+match = "main"

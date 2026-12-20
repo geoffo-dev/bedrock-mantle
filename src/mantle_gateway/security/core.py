@@ -83,13 +83,17 @@ class Security:
             self.limiter = MemoryLimiter()
         self.keys = KeyStore(self.redis, self.identity) if self.redis is not None else None
         self.usage = None
+        content_ttl = max(1, settings.activity_content_days) * 86400
+        history = (settings.usage_retention_days, settings.ui_events_max, content_ttl)
         if settings.web_ui:
             self.usage = (
-                RedisUsageStore(self.redis, settings.usage_retention_days, settings.ui_events_max)
+                RedisUsageStore(self.redis, *history)
                 if self.redis is not None
-                else MemoryUsageStore(settings.usage_retention_days, settings.ui_events_max)
+                else MemoryUsageStore(*history)
             )
-        self.capture = bool(self.audit and settings.audit_log_content)
+        self.capture = bool(self.audit and settings.audit_log_content)  # text into the audit log
+        # Text kept for the admin UI, for callers whose policy has `record` on.
+        self.recording = bool(self.usage and settings.activity_content)
         self.currency, self.priced = "USD", False  # set from models.yaml by the app factory
         self._tasks: set = set()
 
@@ -111,7 +115,15 @@ class Security:
     def want_output_text(self) -> bool:
         """Whether any request's output text may be needed (so streams should keep it)."""
         wanted = self.settings.inspect_output or self.identity.any_output
-        return self.capture or (wanted and self.inspecting)
+        recorded = self.recording and self.identity.any_record
+        return self.capture or recorded or (wanted and self.inspecting)
+
+    def records(self, ctx: RequestContext) -> bool:
+        """Whether this caller's prompt and response text is kept for the admin UI."""
+        return bool(self.recording and ctx.principal and ctx.principal.policy.record)
+
+    def _keeps_text(self, ctx: RequestContext) -> bool:
+        return self.capture or self.records(ctx)
 
     def output_inspected(self, ctx: RequestContext) -> bool:
         """Whether this caller's model output is inspected (a key, person or tier can turn it on or off)."""
@@ -248,13 +260,13 @@ class Security:
         return text
 
     async def inspect_request(self, ctx: RequestContext, body: dict, kind: str) -> None:
-        if not (self.inspecting or self.capture):
+        if not (self.inspecting or self._keeps_text(ctx)):
             return
         refs = request_refs(body, kind, self.settings.inspect_scope)
         try:
             await self._inspect(ctx, refs, "input")
         finally:
-            if self.capture:
+            if self._keeps_text(ctx):
                 ctx.request_text = self._captured([c[k] for c, k in refs if isinstance(c[k], str)])
 
     async def finish_json(self, ctx: RequestContext, data: Any) -> Any:
@@ -268,7 +280,7 @@ class Security:
             if self.output_inspected(ctx):
                 await self._inspect(ctx, refs, "output")
         finally:
-            if self.capture:
+            if self._keeps_text(ctx):
                 ctx.response_text = self._captured([c[k] for c, k in refs if isinstance(c[k], str)])
         return data
 
@@ -281,7 +293,7 @@ class Security:
             if self.output_inspected(ctx):
                 await self._inspect(ctx, [(holder, "text")], "output", enforce=False)
         finally:
-            if self.capture:
+            if self._keeps_text(ctx):
                 ctx.response_text = self._captured([text])
 
     # ------------------------------------------------------------------ completion
@@ -304,11 +316,18 @@ class Security:
             event = build_event(ctx, duration, self.capture)
             if self.audit:
                 self.audit.emit(event)
-            if self.usage:  # the UI's store never holds prompt or response text
-                self.usage.record(
-                    {k: v for k, v in event.items() if k != "content"},
-                    known_model=ctx.model_known or 0 < ctx.status < 400,
-                )
+            if self.usage:
+                # Event rows never hold prompt or response text. For callers being recorded it is
+                # stored apart from the row, for a limited time (ACTIVITY_CONTENT_DAYS).
+                row = {k: v for k, v in event.items() if k != "content"}
+                content = None
+                if self.records(ctx):
+                    texts = {"request": ctx.request_text, "response": ctx.response_text}
+                    content = {k: v for k, v in texts.items() if v is not None} or None
+                    if content:
+                        row["has_content"] = True
+                        content["principal"] = row["principal"]
+                self.usage.record(row, known_model=ctx.model_known or 0 < ctx.status < 400, content=content)
 
     def admin_event(
         self, ctx: RequestContext, name: str, admin: str | None, role: str = "admin", **fields: Any

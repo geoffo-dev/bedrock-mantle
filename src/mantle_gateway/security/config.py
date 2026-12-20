@@ -45,12 +45,14 @@ class Controls(_Strict):
     The first that says on or off wins: the key, its person, the tier, `defaults`, the gateway setting.
 
     A control can only run if its engine is configured: `dlp` needs DLP_ENABLED, `guardrail` needs
-    GUARDRAIL_ID. `output` also inspects model output with whichever of those apply.
+    GUARDRAIL_ID. `output` also inspects model output with whichever of those apply. `record` keeps
+    the prompt and response text for admins to read in the UI, and needs ACTIVITY_CONTENT.
     """
 
     dlp: bool | None = None
     guardrail: bool | None = None
     output: bool | None = None  # default: INSPECT_OUTPUT
+    record: bool | None = None  # default: off
 
     def merged(self, base: Controls) -> Controls:
         return Controls(**{**base.model_dump(), **self.model_dump(exclude_none=True)})

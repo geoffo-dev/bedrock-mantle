@@ -98,6 +98,10 @@ class Settings(BaseSettings):
     admin_session_hours: float = 8
     usage_retention_days: int = 30
     ui_events_max: int = 10000  # recent events kept for the activity view
+    # Lets admins record prompt and response text for chosen keys, people or tiers (the `record`
+    # control) and read it in the admin UI. Off: the control has no effect and nothing is stored.
+    activity_content: bool = False
+    activity_content_days: int = 7  # how long recorded text stays readable
     key_refresh_seconds: float = 15  # how often replicas pick up key changes made in the UI
     # Optional self-service portal at /portal (README "Self-service keys"): users issue their own keys
     self_service_enabled: bool = False

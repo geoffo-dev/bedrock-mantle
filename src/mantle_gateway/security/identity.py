@@ -28,6 +28,7 @@ class Policy:
     dlp: bool = True  # scan with the DLP patterns, when the gateway has DLP on
     guardrail: bool = True  # apply the Bedrock guardrail, when the gateway has one
     output: bool | None = None  # inspect model output too; None = the gateway's INSPECT_OUTPUT
+    record: bool = False  # keep prompt and response text for the admin UI, when ACTIVITY_CONTENT is on
 
     @property
     def inspect(self) -> bool:
@@ -84,6 +85,7 @@ def _policy(own: PolicyFields, defaults: PolicyFields) -> Policy:
         dlp=not exempt and controls.dlp is not False,
         guardrail=not exempt and controls.guardrail is not False,
         output=False if exempt else controls.output,
+        record=bool(controls.record),
     )
 
 
@@ -135,6 +137,7 @@ class IdentityStore:
         principals = [p for p, _ in (*self._file.values(), *self._managed.values())]
         self.any_limits = any(p.policy.limits.any for p in [*principals, self.anonymous])
         self.any_output = any(p.policy.output for p in [*principals, self.anonymous])
+        self.any_record = any(p.policy.record for p in [*principals, self.anonymous])
 
     def base_policy(self, tier: str | None) -> PolicyFields:
         """The policy a key starts from: its tier over the defaults, or just the defaults."""

@@ -94,9 +94,10 @@ def test_controls_follow_the_tier_and_the_person(gateway, mock):
         "dlp": True,
         "guardrail": False,
         "output": False,
+        "record": False,
     }
     tier = client.get("/admin/api/keys").json()["tiers"][0]
-    assert tier["controls"] == {"dlp": False, "guardrail": None, "output": None}
+    assert tier["controls"] == {"dlp": False, "guardrail": None, "output": None, "record": None}
     put = lambda body, headers=boss: client.put("/admin/api/users/policy", json=body, headers=headers)  # noqa: E731
     assert put({"user": "u-3", "policy": {}}, headers={}).status_code == 403
     assert put({"user": "nobody", "policy": {"max_tokens": 5}}).status_code == 404
@@ -112,7 +113,7 @@ def test_controls_follow_the_tier_and_the_person(gateway, mock):
     assert leak(client, bearer(sams)) == 200
     people = {p["owner"]: p for p in client.get("/admin/api/users").json()["users"]}
     mine = people["jo@example.com"]
-    assert mine["policy"]["controls"] == {"dlp": True, "guardrail": None, "output": None}
+    assert mine["policy"]["controls"] == {"dlp": True, "guardrail": None, "output": None, "record": None}
     assert mine["policy"]["limits"]["requests_per_minute"] == 50
     assert mine["effective"]["limits"]["requests_per_minute"] == 50 and mine["budget"]["limit"] == 20
     assert people["sam@example.com"]["policy"] is None
@@ -151,7 +152,7 @@ def test_admin_sets_controls_when_creating_a_key(gateway, mock):
     made = client.post(
         "/admin/api/keys", json={"id": "batch", "controls": {"dlp": False}}, headers=headers
     ).json()
-    assert made["key"]["controls"] == {"dlp": False, "guardrail": None, "output": None}
+    assert made["key"]["controls"] == {"dlp": False, "guardrail": None, "output": None, "record": None}
     assert leak(client, bearer(made["secret"])) == 200
     limits = {"limits": {"requests_per_minute": 1}, "controls": {"dlp": None}}
     assert client.patch("/admin/api/keys/batch", json=limits, headers=headers).status_code == 200

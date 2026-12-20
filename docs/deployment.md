@@ -152,6 +152,8 @@ On Kubernetes, add `OIDC_CLIENT_SECRET` and `ADMIN_SESSION_SECRET` to the `mantl
 
 **Other providers.** Entra ID, Okta and others work the same way; set `OIDC_ADMIN_CLAIM` and `OIDC_ADMIN_VALUE` to a claim and value your provider issues, for example `groups` and a group ID.
 
+**Optional: end users and recorded text.** With `AUDIT_USER_HEADER` set, the UI has an **End users** view with a dashboard per person behind a shared application key. `ACTIVITY_CONTENT=true` additionally lets admins switch on recording of prompt and response text for chosen keys, kept `ACTIVITY_CONTENT_DAYS` (7) in Redis. Leave it unset if nobody should be able to read conversations. See [Recording prompts and responses](../README.md#recording-prompts-and-responses).
+
 Keys from `security.yaml` and `API_KEY` keep working and show as read-only in the UI. For keys made in the UI, admins can change limits, the monthly budget and content controls at any time. How to use the UI is in the [admin guide](admin.md); settings are in the README under [Admin UI](../README.md#admin-ui).
 
 ## Level 5: self-service keys

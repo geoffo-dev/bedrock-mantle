@@ -185,3 +185,9 @@ fieldset.controls legend { font-size: 13px; color: var(--text-secondary); paddin
 .cols.three { grid-template-columns: repeat(3, 1fr); }
 td.own { max-width: 230px; }
 td.own small { display: block; margin-top: 2px; }
+.tag.rec { color: var(--critical); border-color: var(--critical); margin-left: 6px; }
+button.view { margin-left: 8px; }
+dialog .content { display: grid; gap: 14px; }
+dialog .content h3 { font-size: 13px; color: var(--text-secondary); margin: 0 0 6px; font-weight: 500; }
+dialog .content pre { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--wash);
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; font-size: 13px; }

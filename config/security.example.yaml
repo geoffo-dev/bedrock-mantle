@@ -18,6 +18,8 @@ defaults:                      # applied to every key (including API_KEY keys) u
   # controls: {output: true}   # content controls: dlp, guardrail, output (README "Content inspection").
   #                            # Each is on wherever its engine is configured, unless set to false here,
   #                            # in a tier or on a key. `output` defaults to INSPECT_OUTPUT.
+  #                            # `record: true` keeps prompt and response text for admins to read in the
+  #                            # UI; it is off unless set, and needs ACTIVITY_CONTENT=true.
 
 keys:
   - id: open-webui             # appears as "principal" in audit events and metrics

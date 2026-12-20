@@ -169,6 +169,7 @@ async function start() {
   const banner = document.getElementById("banner");
   if (state.me.blocked) banner.textContent = "An administrator has blocked your access: your keys are refused and you cannot create new ones.";
   else if (!state.me.available) banner.textContent = "Key self-service is not available on this gateway (no key store is configured).";
+  else if (state.me.recorded) banner.textContent = "Prompts and responses sent with your keys are being recorded and can be read by this gateway's administrators.";
   banner.hidden = !banner.textContent;
   route();
 }
