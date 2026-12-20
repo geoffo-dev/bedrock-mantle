@@ -25,6 +25,25 @@ curl -s https://<gateway>/v1/models -H "Authorization: Bearer $KEY"
 
 How far each example has been checked: the Open WebUI and Claude Code settings were run against this gateway or checked against the tool's current documentation. Strands Agents 1.70 was run against this gateway with a mock Bedrock behind it (chat on both providers, a tool call, and a refused key). The LibreChat, OpenCode and kagent examples follow those projects' config formats but were not run or checked against their documentation; check them against the version you use.
 
+## Getting your own key from the portal
+
+If your organisation has turned on self-service keys, you do not need to ask anyone for a key.
+
+1. Open `https://<gateway>/portal` and sign in with your work account.
+2. Choose **New key**, give it a name that says where it will live (`laptop`, `ci`), and create it.
+3. Copy the key straight away. It is shown once; only a hash is kept. If you lose it, rotate the key to get a new one.
+4. Put it in your tool as shown in the sections below.
+
+![Key portal](img/portal.png)
+
+What else the portal shows:
+
+- **Your allowance**: requests per minute, tokens per day, monthly budget and so on. It is shared by all your keys, so a second key does not give you more. It comes from your group, and an admin can change it for you.
+- **Your usage** and estimated spend, and your **last 100 requests** with model, result, tokens, time taken and request ID. Prompt and response text is never stored or shown.
+- **Rotate** (new secret, same key), **Renew** (push the expiry date out) and **Delete** for each key.
+
+Keys expire after a set period (90 days unless your admins chose otherwise). Sign in and renew before then; an expired key gets `401`. Use a separate key per machine or job, so one can be rotated without disturbing the others.
+
 ## Shared key or a key per person?
 
 Chat front ends (Open WebUI, LibreChat) are servers with their own user accounts, so they normally hold **one key for the whole application**, and the gateway learns who the end user is from a header the application forwards. Command-line tools (Claude Code, OpenCode) run on a person's machine, so each person uses **their own key**, ideally one they created in the portal.
@@ -266,9 +285,9 @@ CORS_ALLOW_ORIGINS=https://chat.example.com,https://tools.example.com
 |---|---|---|
 | `401` | Key missing, wrong, expired, disabled or blocked | Check the key; renew or recreate it in the portal; ask an admin if blocked |
 | `403` | The key may not use that model or endpoint | Use a model from `/v1/models`, or ask for the key's policy to be changed |
-| `429` | A rate limit or quota was reached | Wait for the `retry-after` seconds; your allowance is shown in the portal |
+| `429` | A rate limit or quota was reached | Wait for the `retry-after` seconds; your allowance is shown in the portal, and an admin can raise it for you or for one key |
 | `429` "Monthly budget reached" | Your estimated spend for the month has reached your budget | It frees up at the start of the next month (UTC); ask an admin if you need more before then |
-| `400` with "blocked by content policy" | The prompt matched a content rule, such as a pasted credential | Remove the flagged content |
+| `400` with "blocked by content policy" | The prompt matched a content rule, such as a pasted credential | Remove the flagged content. If your work needs that kind of text, an admin can change the checks for your key |
 | `413` | Request body too large | Send smaller attachments |
 
 Every response carries an `x-request-id` header. Quote it to an admin, who can find the request in the audit log or the admin UI's Activity view. Portal users can see the same ID in their own request list.

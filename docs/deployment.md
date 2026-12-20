@@ -8,10 +8,10 @@ The gateway runs in anything from one container with one shared key to several r
 | Keys | One shared `API_KEY` | Named keys in `security.yaml` | Same | Created in the admin UI | Created by each user in the portal |
 | Who is identified | Nobody (one shared key) | Each key; end users if the client forwards them | Same | Same, with charts | Each person |
 | Extra components | None | None (Prometheus optional) | Redis | Redis, an OIDC provider (Keycloak) | Same as 4 |
-| Config change needs a restart | Yes | Yes (keys, limits) | Yes | No for keys | No for keys; yes for tiers |
+| Config change needs a restart | Yes | Yes (keys, limits) | Yes | No for keys, their limits and controls | No for keys or one person's limits and controls; yes for tiers |
 | State | None | None | Rate-limit counters in Redis | Usage history and keys in Redis | Same |
 
-The examples use Docker Compose first and Kubernetes second. The settings are the same environment variables either way; the [README](../README.md) lists every one.
+The examples use Docker Compose first and Kubernetes second. The settings are the same environment variables either way; the [README](../README.md) lists every one. Once it is running, the [admin guide](admin.md) covers day-to-day use of the admin UI and the [client guide](clients.md) covers connecting tools.
 
 ## Before you start: AWS access
 
@@ -91,6 +91,10 @@ AUDIT_USER_HEADER=x-openwebui-user-email    # record the end user a chat UI forw
 
 In Compose, mount the file next to `models.yaml`. In Kubernetes, add `security.yaml` to the `mantle-gateway-models` ConfigMap in `kustomization.yaml` and uncomment the matching lines there.
 
+**Optional: different controls for different keys.** With DLP or a guardrail on, every key is inspected. `controls` in `defaults` or on a key switches each one (`dlp`, `guardrail`, `output`) on or off, for example `controls: {dlp: false}` on a key for a trusted batch job. See [Content inspection](../README.md#content-inspection).
+
+**Optional: browser clients.** A web app that calls the gateway from the browser needs `CORS_ALLOW_ORIGINS` set to its address. See [Browser apps](clients.md#browser-apps-cors).
+
 **Optional: cost estimates and budgets.** Give the models a `price` in `models.yaml` (per million tokens, from the Bedrock pricing page for your region) and the audit log, metrics and UIs show estimated spend. Add `budget_per_month` to a key's `limits`, or to `defaults`, to refuse requests with `429` once that much has been spent in a calendar month. See [Cost and budgets](../README.md#cost-and-budgets).
 
 **3. Collect the output.** Ship the container's stdout to your log system; audit events are the lines with an `event` field. To try Prometheus and Grafana locally:
@@ -148,7 +152,7 @@ On Kubernetes, add `OIDC_CLIENT_SECRET` and `ADMIN_SESSION_SECRET` to the `mantl
 
 **Other providers.** Entra ID, Okta and others work the same way; set `OIDC_ADMIN_CLAIM` and `OIDC_ADMIN_VALUE` to a claim and value your provider issues, for example `groups` and a group ID.
 
-Keys from `security.yaml` and `API_KEY` keep working and show as read-only in the UI. Details are in the README under [Admin UI](../README.md#admin-ui).
+Keys from `security.yaml` and `API_KEY` keep working and show as read-only in the UI. For keys made in the UI, admins can change limits, the monthly budget and content controls at any time. How to use the UI is in the [admin guide](admin.md); settings are in the README under [Admin UI](../README.md#admin-ui).
 
 ## Level 5: self-service keys
 
@@ -192,6 +196,7 @@ SECURITY_CONFIG=/app/config/security.yaml
 - A person signs in at `/portal`, creates a key, and uses it in their tools. See the [client guide](clients.md).
 - Keys expire after `SELF_SERVICE_KEY_DAYS` unless renewed, and renewing needs a sign-in.
 - Admins see everyone under **People** in the admin UI and can block a person, which refuses all of their keys within seconds. Do this for leavers: removing someone from Keycloak stops them renewing, but does not cancel keys they already hold.
+- Admins can also give one person their own limits, budget or content controls there. See the [admin guide](admin.md#people).
 
 Details are in the README under [Self-service keys](../README.md#self-service-keys).
 

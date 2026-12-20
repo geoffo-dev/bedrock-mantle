@@ -2,7 +2,7 @@
 
 A small, self-hosted **OpenAI-compatible gateway for Amazon Bedrock Mantle**. Point Open WebUI (or any OpenAI client) at it to use **Claude**, **GPT-5.x / GPT-6.x**, and the open-weight models (gpt-oss, Qwen, DeepSeek, Kimi, Gemma, Grok) on Bedrock. It also handles **embeddings** for RAG. It is a drop-in replacement for the retired Bedrock Access Gateway: one container, free, with no AWS-side infrastructure.
 
-**Guides:** [Deployment](docs/deployment.md), from a single container to Redis, Keycloak sign-in and self-service keys · [Connecting clients](docs/clients.md): Open WebUI, LibreChat, Claude Code, OpenCode, Strands Agents, kagent.
+**Guides:** [Deployment](docs/deployment.md), from a single container to Redis, Keycloak sign-in and self-service keys · [Connecting clients](docs/clients.md): getting a key, Open WebUI, LibreChat, Claude Code, OpenCode, Strands Agents, kagent · [Admin guide](docs/admin.md): using the admin UI day to day.
 
 ## Why it's needed
 
@@ -290,6 +290,8 @@ That adds Prometheus (`localhost:9090`), Grafana (`localhost:3001`, `admin` / `a
 | Key detail | One key's usage by model and by end user (with `AUDIT_USER_HEADER`), and its recent requests ([screenshot](docs/img/admin-key-detail.png)). |
 | Activity | Recent requests and admin actions, filtered by key, event, model or end user ([screenshot](docs/img/admin-activity.png)). |
 
+How to use each view is in the [admin guide](docs/admin.md).
+
 **Data.** With `REDIS_URL` set, usage is shared by all replicas: hourly totals kept for `USAGE_RETENTION_DAYS`, plus the last `UI_EVENTS_MAX` events. Each replica batches its writes every 5 seconds, so Redis load does not grow with traffic (a replica that dies loses up to 5 seconds of statistics). Prompts and responses are never stored there, even with `AUDIT_LOG_CONTENT=true`. Without Redis the dashboard shows only the replica that served the page, since its last restart, and keys cannot be managed.
 
 **Keys.** Keys created in the UI live in Redis as SHA-256 hashes; the key itself is shown once. They take the same policy fields as `security.yaml`, plus an owner, a note and an expiry date, so an admin can raise one key's limits or budget, or switch DLP, the guardrail or output inspection on or off for it, at any time. Changes reach other replicas within `KEY_REFRESH_SECONDS`. Keys from `security.yaml` and `API_KEY` are listed read-only. Managed keys are loaded whenever `REDIS_URL` is set, even if the UI is later turned off; delete them first if you want them gone.
@@ -354,7 +356,7 @@ A tier takes the same fields as a key (`models`, `endpoints`, `max_tokens`, `lim
 
 In the admin UI, self-service keys appear in **Keys** like any other, and **People** lists each person with their tier, keys and usage ([screenshot](docs/img/admin-people.png)). **Block** refuses all of a person's keys within `KEY_REFRESH_SECONDS` and stops them creating more, until unblocked. Use it for leavers and misuse: removing someone from the identity provider does not by itself revoke keys they already hold (they simply cannot renew them).
 
-**Edit** on a person gives them their own limits, monthly budget, output-token cap and [content controls](#content-inspection), without touching the tier or a restart. The settings apply across all of that person's keys, win over their tier, and stay until cleared, including through key rotation and changes of group. A setting on a single key (in **Keys**) wins over the person's. Each change is recorded as an `admin_action` audit event.
+**Edit** on a person ([screenshot](docs/img/admin-edit-person.png)) gives them their own limits, monthly budget, output-token cap and [content controls](#content-inspection), without touching the tier or a restart. The settings apply across all of that person's keys, win over their tier, and stay until cleared, including through key rotation and changes of group. A setting on a single key (in **Keys**) wins over the person's. Each change is recorded as an `admin_action` audit event.
 
 Setup, on top of the admin UI's:
 
